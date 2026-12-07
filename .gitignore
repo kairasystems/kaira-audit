@@ -31,6 +31,7 @@ Thumbs.db
 *adminsdk*.json
 
 # Local scratch and generated planning artifacts
+.kaira-audit/
 card/dev/
 docs/superpowers/
 

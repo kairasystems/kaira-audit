@@ -1,22 +1,11 @@
-// Exclude-pattern support for the card action. Ports the browser app's
-// pattern helpers (index.html: normalizeExcludePath / parseExcludePatterns /
-// globMatches / matchesExcludePattern) so `exclude:` input patterns behave
-// exactly like the web UI's custom excludes: `vendor/**`, `**/cache/**`,
-// `*.min.js`, or a bare name that matches any path segment.
-//
-// Ported rather than extracted because these helpers live OUTSIDE the
-// CODEFLOW_ANALYZER_START/END block that analyzer.js slices out of
-// index.html. Keep semantics in sync with the app if they ever change.
-
-'use strict';
-
-function normalizeExcludePath(value) {
+export function normalizeExcludePath(value) {
   return (value || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
 }
 
-function parseExcludePatterns(input) {
+export function parseExcludePatterns(input) {
   const seen = new Set();
-  return (input || '')
+  const rawList = Array.isArray(input) ? input.join('\n') : (input || '');
+  return rawList
     .split(/\r?\n|,/)
     .map((item) => normalizeExcludePath(item.trim()).replace(/\/$/, ''))
     .filter((item) => {
@@ -26,10 +15,7 @@ function parseExcludePatterns(input) {
     });
 }
 
-// Match the small glob dialect used by CodeFlow without turning user input
-// into executable regular expressions. Memoization keeps adjacent wildcards
-// and long paths from causing exponential backtracking.
-function globMatches(pattern, value) {
+export function globMatches(pattern, value) {
   const glob = normalizeExcludePath(pattern).toLowerCase();
   const candidate = normalizeExcludePath(value).toLowerCase();
   const memo = new Map();
@@ -80,7 +66,7 @@ function globMatches(pattern, value) {
   return match(0, 0);
 }
 
-function compileExcludePatterns(input) {
+export function compileExcludePatterns(input) {
   return parseExcludePatterns(input).map((pattern) => {
     const lower = pattern.toLowerCase();
     const hasGlob = pattern.includes('*') || pattern.includes('?');
@@ -93,9 +79,9 @@ function compileExcludePatterns(input) {
   });
 }
 
-function matchesExcludePattern(compiledPatterns, path, name) {
+export function matchesExcludePattern(compiledPatterns, filePath, name) {
   if (!compiledPatterns || !compiledPatterns.length) return false;
-  const normalizedPath = normalizeExcludePath(path || name).replace(/\/$/, '');
+  const normalizedPath = normalizeExcludePath(filePath || name).replace(/\/$/, '');
   const lowerPath = normalizedPath.toLowerCase();
   const lowerName = (name || normalizedPath.split('/').pop() || '').toLowerCase();
   const lowerPathWithSlash = lowerPath ? lowerPath + '/' : '';
@@ -111,5 +97,3 @@ function matchesExcludePattern(compiledPatterns, path, name) {
     );
   });
 }
-
-module.exports = { compileExcludePatterns, matchesExcludePattern, parseExcludePatterns };

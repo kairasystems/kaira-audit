@@ -1,12 +1,46 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
-const require = createRequire(import.meta.url);
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const { loadAnalyzer } = require(join(__dirname, '..', 'card', 'lib', 'analyzer.js'));
+
+function loadAnalyzer(htmlPath) {
+  const html = readFileSync(htmlPath, 'utf8');
+  const startMarker = '// ===== CODEFLOW_ANALYZER_START =====';
+  const endMarker = '// ===== CODEFLOW_ANALYZER_END =====';
+  const metricsStart = '// ===== CODEFLOW_METRICS_START =====';
+  const metricsEnd = '// ===== CODEFLOW_METRICS_END =====';
+  const aStart = html.indexOf(startMarker);
+  const aEnd = html.indexOf(endMarker, aStart);
+  const mStart = html.indexOf(metricsStart);
+  const mEnd = html.indexOf(metricsEnd, mStart);
+  if (aStart < 0 || aEnd < 0 || mStart < 0 || mEnd < 0) {
+    throw new Error('Could not locate analyzer/metrics blocks in index.html');
+  }
+  const context = {
+    console,
+    TreeSitter: undefined,
+    Babel: undefined,
+    acorn: undefined,
+    getSecurityScanContent(file) {
+      return file && file.content ? file.content : '';
+    },
+    isSanitizedPreviewRenderer() {
+      return false;
+    },
+  };
+  vm.createContext(context, { codeGeneration: { strings: false, wasm: false } });
+  const src =
+    html.slice(aStart, aEnd) +
+    '\n' +
+    html.slice(mStart, mEnd) +
+    '\nthis.Parser = Parser; this.buildAnalysisData = buildAnalysisData;';
+  new vm.Script(src, { filename: 'codeflow-analyzer.js' }).runInContext(context, { timeout: 1000 });
+  return { Parser: context.Parser, buildAnalysisData: context.buildAnalysisData };
+}
 
 test('bounded duplicate similarity keeps near-copies distinct from unrelated code', () => {
   const { Parser } = loadAnalyzer(join(__dirname, '..', 'index.html'));

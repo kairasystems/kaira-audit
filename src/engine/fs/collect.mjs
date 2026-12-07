@@ -1,15 +1,10 @@
-// Walk a repo and collect file content + parsed functions, mirroring the shape
-// the analyzer expects (see tests/codeflow-golden.test.mjs analyzeFixture).
+import fs from 'node:fs';
+import path from 'node:path';
+import { matchesExcludePattern } from './exclude.mjs';
 
-'use strict';
-
-const fs = require('fs');
-const path = require('path');
-
-const { matchesExcludePattern } = require('./exclude.js');
-
-const DEFAULT_IGNORES = new Set([
+export const DEFAULT_IGNORES = new Set([
   '.git',
+  '.kaira-audit',
   'node_modules',
   'vendor',
   '.next',
@@ -43,7 +38,7 @@ const DEFAULT_IGNORES = new Set([
   'obj',
 ]);
 
-function walk(root, current, files, Parser, excludePatterns) {
+function walk(root, current, files, options) {
   let entries;
   try {
     entries = fs.readdirSync(current, { withFileTypes: true });
@@ -55,44 +50,53 @@ function walk(root, current, files, Parser, excludePatterns) {
     if (DEFAULT_IGNORES.has(entry.name.toLowerCase())) continue;
     const full = path.join(current, entry.name);
     const repoPath = path.relative(root, full).split(path.sep).join('/');
-    // Prune excluded paths during the walk — exclusion must happen before
-    // Parser.extract/buildAnalysisData ever see the files, or huge vendored
-    // trees (minified bundles, absorbed third-party code) blow the analysis
-    // phase up from seconds to hours.
-    if (matchesExcludePattern(excludePatterns, repoPath, entry.name)) continue;
+    if (matchesExcludePattern(options.excludePatterns, repoPath, entry.name)) continue;
     if (entry.isDirectory()) {
-      walk(root, full, files, Parser, excludePatterns);
+      walk(root, full, files, options);
       continue;
     }
     if (!entry.isFile()) continue;
-    if (!Parser.isIncluded(entry.name)) continue;
+    if (options.isIncluded && !options.isIncluded(entry.name)) continue;
     let size = 0;
     try {
       size = fs.statSync(full).size;
     } catch {
-      // A racing filesystem change will be handled by the read step.
+      size = 0;
     }
     files.push({
       fullPath: full,
       path: repoPath,
       name: path.basename(repoPath),
       folder: repoPath.includes('/') ? repoPath.slice(0, repoPath.lastIndexOf('/')) : 'root',
-      isCode: Parser.isCode(entry.name),
+      isCode: options.isCode ? options.isCode(entry.name) : true,
       size,
     });
   }
 }
 
-async function buildAnalyzed(repoRoot, Parser, excludePatterns) {
+export function collectRepoFiles(repoRoot, options = {}) {
   const files = [];
-  walk(repoRoot, repoRoot, files, Parser, excludePatterns || []);
+  walk(repoRoot, repoRoot, files, {
+    excludePatterns: options.excludePatterns || [],
+    isIncluded: options.isIncluded || null,
+    isCode: options.isCode || null,
+  });
   files.sort((a, b) => a.path.localeCompare(b.path));
+  return files;
+}
+
+export async function buildAnalyzed(repoRoot, parser, excludePatterns) {
+  const files = collectRepoFiles(repoRoot, {
+    excludePatterns: excludePatterns || [],
+    isIncluded: (name) => parser.isIncluded(name),
+    isCode: (name) => parser.isCode(name),
+  });
 
   const analyzed = [];
   const allFns = [];
   for (const file of files) {
-    const layer = Parser.detectLayer(file.path);
-    if (Parser.isOversized(file.size)) {
+    const layer = parser.detectLayer(file.path);
+    if (parser.isOversized(file.size)) {
       analyzed.push({
         path: file.path,
         name: file.name,
@@ -115,10 +119,10 @@ async function buildAnalyzed(repoRoot, Parser, excludePatterns) {
     } catch {
       continue;
     }
-    const isContainer = Parser.isScriptContainer(file.path);
+    const isContainer = parser.isScriptContainer(file.path);
     const actualIsCode =
-      file.isCode !== false && (!isContainer || Parser.hasEmbeddedCode(content, file.path));
-    const functions = actualIsCode ? Parser.extract(content, file.path) : [];
+      file.isCode !== false && (!isContainer || parser.hasEmbeddedCode(content, file.path));
+    const functions = actualIsCode ? parser.extract(content, file.path) : [];
     analyzed.push({
       path: file.path,
       name: file.name,
@@ -138,5 +142,3 @@ async function buildAnalyzed(repoRoot, Parser, excludePatterns) {
   }
   return { analyzed, allFns };
 }
-
-module.exports = { buildAnalyzed };

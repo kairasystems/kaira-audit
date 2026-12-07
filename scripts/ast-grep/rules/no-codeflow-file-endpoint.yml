@@ -1,0 +1,15 @@
+id: no-codeflow-file-endpoint
+language: JavaScript
+severity: error
+message: "Raw repository file endpoints (/__codeflow/file*) are banned; viewer must serve only immutable Audit Bundles."
+# Legacy upstream cli/codeflow.mjs is scheduled for deletion in Slice 4 after porting loopback server to src/viewer/server.mjs.
+ignores:
+  - "cli/codeflow.mjs"
+rule:
+  any:
+    - kind: string
+      regex: "/__codeflow/file"
+    - kind: template_string
+      regex: "/__codeflow/file"
+    - kind: regex
+      regex: "/__codeflow/file"

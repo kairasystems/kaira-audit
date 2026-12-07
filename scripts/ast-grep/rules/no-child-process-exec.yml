@@ -1,0 +1,17 @@
+id: no-child-process-exec
+language: JavaScript
+severity: error
+message: "Do not use child_process.exec or execSync; use execFile/execFileSync or spawn without a shell."
+rule:
+  any:
+    - kind: import_specifier
+      regex: "^exec(Sync)?$"
+      inside:
+        kind: import_statement
+        has:
+          kind: string
+          regex: "child_process"
+    - pattern: execSync($$$)
+    - pattern: $OBJ.execSync($$$)
+    - pattern: child_process.exec($$$)
+    - pattern: childProcess.exec($$$)

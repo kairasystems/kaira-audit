@@ -1,0 +1,13 @@
+id: no-shell-true
+language: JavaScript
+severity: error
+message: "Do not pass shell: true to child_process calls; invoke binaries directly with argv arrays."
+rule:
+  kind: pair
+  all:
+    - has:
+        field: key
+        regex: "^shell$"
+    - has:
+        field: value
+        kind: "true"

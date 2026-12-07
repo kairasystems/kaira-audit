@@ -1,0 +1,5 @@
+# Vendored third-party browser & WASM assets
+vendor/**
+
+# Test fixture files (may contain intentional synthetic patterns)
+tests/fixtures/**

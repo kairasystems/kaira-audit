@@ -21,5 +21,29 @@ jobs:
         with:
           node-version: 20
 
-      - name: Run test suite
-        run: node --test tests/*.test.mjs tests/*.smoke.js
+      - name: Verify zero runtime dependencies
+        run: node -e "import('node:fs').then(fs => { const p = JSON.parse(fs.readFileSync('package.json', 'utf8')); if (Object.keys(p.dependencies || {}).length > 0) { console.error('Runtime dependencies are not allowed'); process.exit(1); } })"
+
+      - name: Run kaira-audit doctor
+        run: node cli/kaira-audit.mjs doctor
+
+      - name: Run static security rules (ast-grep)
+        run: npx --yes @ast-grep/cli scan --config scripts/ast-grep/sgconfig.yml src cli
+
+      - name: Run active test suite
+        run: |
+          node --test \
+            tests/advertised-extensions.test.mjs \
+            tests/cli-codeflow.test.mjs \
+            tests/cli-kaira-audit.test.mjs \
+            tests/codeflow-golden.test.mjs \
+            tests/duplicate-function-resolution.test.mjs \
+            tests/exclude-patterns.test.mjs \
+            tests/large-repo-performance.test.mjs \
+            tests/layer-violation-direction.test.mjs \
+            tests/md-extractors.test.mjs \
+            tests/numeric-fn-name.test.mjs \
+            tests/offline-assets.test.mjs \
+            tests/pascal-support.test.mjs \
+            tests/security-precision.test.mjs \
+            tests/ui-canvas-polish.test.mjs

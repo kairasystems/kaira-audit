@@ -1,0 +1,10 @@
+id: no-eval-or-function
+language: JavaScript
+severity: error
+message: "Do not use eval() or new Function() in src/ or cli/."
+rule:
+  any:
+    - pattern: eval($$$)
+    - pattern: globalThis.eval($$$)
+    - pattern: new Function($$$)
+    - pattern: globalThis.Function($$$)

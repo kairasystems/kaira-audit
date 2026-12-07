@@ -1,3 +1,4 @@
 vendor/** linguist-vendored whitespace=-trailing-space,-space-before-tab
+vendor/**/*.js binary
 vendor/**/*.wasm binary
 vendor/**/*.woff2 binary
