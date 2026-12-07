@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
 import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
-import { buildScrubbedEnv, runHardenedGit } from '../process-utils.mjs';
+import { buildScrubbedEnv, findBinaryOnPath, runHardenedGit } from '../process-utils.mjs';
 import { isBinaryBuffer } from './shared.mjs';
 import {
   assertSecretSafePayload,
@@ -55,6 +55,39 @@ const TAXONOMY_SET = new Set(LLM_RULE_TAXONOMY);
 const CONFIDENCE_RANK = Object.freeze({ low: 1, medium: 2, high: 3 });
 
 const CLAUDE_PRESETS = new Set(['claude', 'claude-fast', 'claude-deep', 'claude-opus']);
+
+const PRESET_MODEL_MAP = Object.freeze({
+  diff: 'gpt-6.2-sol',
+  fast: 'gpt-6.2-sol',
+  codex: 'gpt-6.2-sol',
+  deep: 'gpt-6.2-astra',
+  triage: 'gpt-6-luna',
+  claude: 'claude-sonnet-5-5',
+  'claude-fast': 'claude-sonnet-5-5',
+  'claude-deep': 'claude-sonnet-5-5',
+  'claude-opus': 'claude-opus-5-5',
+});
+
+const PRESET_EFFORT_MAP = Object.freeze({
+  diff: 'medium',
+  fast: 'low',
+  codex: 'medium',
+  deep: 'high',
+  triage: 'low',
+  claude: 'medium',
+  'claude-fast': 'medium',
+  'claude-deep': 'high',
+  'claude-opus': 'medium',
+});
+
+function resolvePresetModel(preset) {
+  return PRESET_MODEL_MAP[String(preset || 'diff').toLowerCase()] || 'gpt-6.2-sol';
+}
+
+function resolvePresetEffort(preset, explicitEffort) {
+  if (explicitEffort) return String(explicitEffort).toLowerCase();
+  return PRESET_EFFORT_MAP[String(preset || 'diff').toLowerCase()] || 'medium';
+}
 
 const DENIED_BASENAMES = new Set([
   '.env',
@@ -145,7 +178,10 @@ export function assembleScrubbedContextPacket({
   explicitDiffScope = false,
   graphSummary = null,
 } = {}) {
-  const maxBytes = getPresetMaxBytes(preset);
+  const maxBytes = Math.max(
+    MAX_HEADER_BYTES + 256,
+    getPresetMaxBytes(preset) - Buffer.byteLength(`${PROMPT_TEMPLATE_V1}\n\n`, 'utf8')
+  );
   const diffSet = new Set((diffFiles || []).map((f) => String(f).replace(/\\/g, '/')));
   const scopeMode = explicitDiffScope || diffSet.size > 0 ? 'diff' : 'top-k';
   const effectiveTopK = Math.max(1, Number(topK) || DEFAULT_TOP_K);
@@ -240,7 +276,7 @@ export function assembleScrubbedContextPacket({
     if (isBinaryBuffer(rawBuf)) continue;
     const scrubbed = scrubString(rawBuf.toString('utf8'));
     const lines = scrubbed.split(/\r?\n/);
-    const fileHeader = `## FILE: ${item.path}\n`;
+    const fileHeader = `## FILE: ${item.path} (blastScore=${item.blastScore})\n`;
     const fileFooter = '\n';
     const overhead = Buffer.byteLength(fileHeader + fileFooter, 'utf8');
     if (usedBytes + overhead >= maxBytes) break;
@@ -295,7 +331,7 @@ function extractJsonObject(rawStdout) {
 export function parseAndGroundLlmResponse(
   rawStdout,
   sentFiles,
-  { minConfidence = 'medium', preset = 'diff', scopeMode = 'top-k' } = {}
+  { minConfidence = 'medium', preset = 'diff', effort = null, scopeMode = 'top-k', cacheHit = false } = {}
 ) {
   if (typeof rawStdout === 'string' && rawStdout.trim() === 'NO_MATERIAL_ISSUES') {
     return { ok: true, findings: [] };
@@ -349,6 +385,9 @@ export function parseAndGroundLlmResponse(
       suggestedFix: raw.suggestedFix ? scrubString(String(raw.suggestedFix)) : undefined,
       llmMeta: {
         preset: String(preset || 'diff'),
+        model: resolvePresetModel(preset),
+        effort: resolvePresetEffort(preset, effort),
+        cacheHit: Boolean(cacheHit),
         scopeMode,
       },
     });
@@ -367,7 +406,7 @@ export function discoverSecondOpinionBin({ llmBin = null, env = process.env } = 
   for (const c of candidates) {
     if (c && fs.existsSync(c)) return c;
   }
-  return null;
+  return findBinaryOnPath('second-opinion.mjs') || null;
 }
 
 function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
@@ -482,9 +521,11 @@ export async function runSecondOpinionAdapter({
     };
   }
 
+  const effectiveModel = resolvePresetModel(effectivePreset);
+  const effectiveEffort = resolvePresetEffort(effectivePreset, effort);
   const cacheKey = computeLlmCacheKey({
     preset: effectivePreset,
-    effort: effort || null,
+    effort: effectiveEffort,
     minConfidence,
     promptTemplateHash: PROMPT_TEMPLATE_HASH,
     contextPacketHash: packet.hash,
@@ -503,7 +544,8 @@ export async function runSecondOpinionAdapter({
       warnings: [],
       llmMeta: {
         preset: effectivePreset,
-        effort: effort || 'medium',
+        model: effectiveModel,
+        effort: effectiveEffort,
         scopeMode: packet.scopeMode,
         packetBytes: packet.bytes,
         sentFileCount: packet.sentFiles.size,
@@ -516,14 +558,34 @@ export async function runSecondOpinionAdapter({
   if (!noCache) {
     const cached = readLlmCache(effectiveCacheDir, cacheKey, { ttlDays: cacheTtlDays });
     if (cached && Array.isArray(cached.findings)) {
+      const cachedMeta = {
+        ...(cached.llmMeta || {}),
+        preset: effectivePreset,
+        model: effectiveModel,
+        effort: effectiveEffort,
+        scopeMode: packet.scopeMode,
+        cached: true,
+        cacheHit: true,
+        cacheKey,
+      };
       return {
         tool: SECOND_OPINION_TOOL_ID,
         status: 'ok',
         dryRun: false,
         cached: true,
-        findings: cached.findings,
+        findings: cached.findings.map((f) => ({
+          ...f,
+          llmMeta: {
+            ...(f.llmMeta || {}),
+            preset: effectivePreset,
+            model: effectiveModel,
+            effort: effectiveEffort,
+            scopeMode: packet.scopeMode,
+            cacheHit: true,
+          },
+        })),
         warnings: [],
-        llmMeta: { ...(cached.llmMeta || {}), cached: true, cacheHit: true, cacheKey },
+        llmMeta: cachedMeta,
       };
     }
   }
@@ -585,7 +647,9 @@ export async function runSecondOpinionAdapter({
     const parsed = parseAndGroundLlmResponse(runResult.stdout, packet.sentFiles, {
       minConfidence,
       preset: effectivePreset,
+      effort: effectiveEffort,
       scopeMode: packet.scopeMode,
+      cacheHit: false,
     });
     if (!parsed.ok) {
       return {
@@ -595,13 +659,14 @@ export async function runSecondOpinionAdapter({
         cached: false,
         findings: [],
         warnings: [`second-opinion parse degraded: ${parsed.reason}`],
-        llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
+        llmMeta: { preset: effectivePreset, model: effectiveModel, effort: effectiveEffort, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
       };
     }
 
     const llmMeta = {
       preset: effectivePreset,
-      effort: effort || 'medium',
+      model: effectiveModel,
+      effort: effectiveEffort,
       scopeMode: packet.scopeMode,
       packetBytes: packet.bytes,
       sentFileCount: packet.sentFiles.size,

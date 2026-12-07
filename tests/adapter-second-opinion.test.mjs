@@ -943,3 +943,79 @@ test('review-round3: second-opinion dryRun reports real cacheHit and noCache ski
     fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 });
+
+test('review-round4: second-opinion reserves prompt-template bytes within 12 KiB Claude cap and stamps full llmMeta on fresh & cached runs', async () => {
+  const repoDir = makeTempDir('kaira-llm-r4-');
+  const cacheDir = makeTempDir('kaira-llm-r4-cache-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'big.mjs'),
+      `export function run() {\n${'  const x = 1;\n'.repeat(1200)}}\n`,
+      'utf8'
+    );
+    const files = [{ path: 'src/big.mjs', blastScore: 80 }];
+    let capturedPromptBytes = 0;
+
+    const runner = async (_cmd, args) => {
+      const pf = args[args.indexOf('--prompt-file') + 1];
+      capturedPromptBytes = Buffer.byteLength(fs.readFileSync(pf, 'utf8'), 'utf8');
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          findings: [
+            {
+              ruleId: 'llm/logic-bug',
+              file: 'src/big.mjs',
+              line: 1,
+              level: 'warning',
+              confidence: 'high',
+              message: 'Check boundary.',
+            },
+          ],
+        }),
+        stderr: '',
+      };
+    };
+
+    const fresh = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      preset: 'claude-fast',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: runner,
+    });
+    assert.ok(capturedPromptBytes <= 12 * 1024, `full prompt ${capturedPromptBytes} must be <= 12 KiB`);
+    assert.equal(fresh.findings[0].llmMeta.model, 'claude-sonnet-5-5');
+    assert.equal(fresh.findings[0].llmMeta.effort, 'medium');
+    assert.equal(fresh.findings[0].llmMeta.cacheHit, false);
+
+    const cached = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      preset: 'claude-fast',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async () => {
+        throw new Error('should hit cache');
+      },
+    });
+    assert.equal(cached.findings[0].llmMeta.model, 'claude-sonnet-5-5');
+    assert.equal(cached.findings[0].llmMeta.effort, 'medium');
+    assert.equal(cached.findings[0].llmMeta.cacheHit, true);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('review-round4: index.html uses valid CSS tokens, single isolateSubgraph hook, and decoupled nodeFilterPath', () => {
+  const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+  assert.equal(/var\(--(?:b1|b2|mono)\)/.test(html), false, 'index.html must not reference undefined --b1/--b2/--mono tokens');
+  const isoDecls = html.match(/var _iso=useState\(/g) || [];
+  assert.equal(isoDecls.length, 1, 'isolateSubgraph useState must be declared exactly once');
+  const beforeToggleAdds = html.match(/addEventListener\('beforetoggle'/g) || [];
+  assert.equal(beforeToggleAdds.length, 1, 'beforetoggle listener must be registered once with cleanup');
+  assert.ok(html.includes('nodeFilterPath'), 'index.html must separate nodeFilterPath from selected');
+});

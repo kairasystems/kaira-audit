@@ -1,4 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -91,6 +93,41 @@ export function spawnHardenedGit(args, options = {}) {
     ...options,
     env: { ...HARDENED_GIT_ENV, ...(options.env || {}) },
   });
+}
+
+export function findBinaryOnPath(name, options = {}) {
+  const platform = options.platform || process.platform;
+  const pathEnv = options.pathEnv !== undefined ? options.pathEnv : process.env.PATH || '';
+  if (!name || !pathEnv) return null;
+
+  const delimiter = platform === 'win32' ? ';' : ':';
+  const dirs = pathEnv.split(delimiter).filter(Boolean);
+  const pathExtRaw =
+    options.pathExt !== undefined
+      ? options.pathExt
+      : process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM';
+  const extensions =
+    platform === 'win32'
+      ? ['', ...pathExtRaw.split(';').filter(Boolean).map((ext) => ext.toLowerCase())]
+      : [''];
+
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      const candidate = join(dir, ext && !name.toLowerCase().endsWith(ext) ? name + ext : name);
+      try {
+        const stat = fs.statSync(candidate);
+        if (!stat.isFile()) continue;
+        if (platform !== 'win32') {
+          fs.accessSync(candidate, fs.constants.X_OK);
+        }
+        return candidate;
+      } catch (err) {
+        void err;
+        continue;
+      }
+    }
+  }
+  return null;
 }
 
 export async function runHardenedGit(args, cwd, timeoutMs = 15000) {

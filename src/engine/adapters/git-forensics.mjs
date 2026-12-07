@@ -100,7 +100,7 @@ async function stageBHistoryWalk(cwd, bounds, startMs) {
 
   const budget = Math.max(1000, remainingBudgetMs(startMs, bounds.softTimeoutMs));
   const { exitCode, timedOut, buffer } = await collectGitStdout(args, cwd, budget);
-  const gitLogFailed = exitCode !== 0 || timedOut;
+  const gitLogFailed = exitCode !== 0 && !timedOut;
   const tokens = buffer.toString('utf8').split('\0');
   const uniqueBlobs = new Map();
   let commitCount = 0;
@@ -188,7 +188,7 @@ async function stageCBatchCheck(cwd, oids, timeoutMs) {
       if (Number.isFinite(size)) sizes.set(parts[0], size);
     }
   }
-  return { sizes, failed: exitInfo.exitCode !== 0 || exitInfo.timedOut };
+  return { sizes, failed: exitInfo.exitCode !== 0 && !exitInfo.timedOut, timedOut: Boolean(exitInfo.timedOut) };
 }
 
 async function readCountObjectsBytes(cwd) {
@@ -251,7 +251,7 @@ async function stageDBatchScan(cwd, oids, onBlob, timeoutMs) {
   await writeOidsSafely(proc, oids);
   const exitInfo = await proc.waitForExit();
   parseAvailable();
-  return { failed: exitInfo.exitCode !== 0 || exitInfo.timedOut };
+  return { failed: exitInfo.exitCode !== 0 && !exitInfo.timedOut, timedOut: Boolean(exitInfo.timedOut) };
 }
 
 function scanBlobTextForSecrets(text, hmacKey) {
@@ -351,12 +351,15 @@ export const gitForensicsAdapter = {
     // Stage C: Exact blob sizes & bloat detection
     const allOids = Array.from(allBlobMeta.keys());
     const remC = remainingBudgetMs(startMs, bounds.softTimeoutMs);
-    const stageCRes = remC > 0 ? await stageCBatchCheck(cwd, allOids, Math.max(1000, remC)) : { sizes: new Map(), failed: true };
+    const stageCRes = remC > 0 ? await stageCBatchCheck(cwd, allOids, Math.max(1000, remC)) : { sizes: new Map(), failed: false, timedOut: true };
     const sizes = stageCRes.sizes;
     if (stageCRes.failed) {
       failed = true;
       partialHistory = true;
-      notifications.push({ level: 'warning', message: 'git-forensics cat-file --batch-check failed or timed out' });
+      notifications.push({ level: 'warning', message: 'git-forensics cat-file --batch-check failed' });
+    } else if (stageCRes.timedOut) {
+      partialHistory = true;
+      notifications.push({ level: 'warning', message: 'git-forensics softTimeoutMs reached during cat-file --batch-check; partial findings emitted' });
     }
 
     const headScanOids = [];
@@ -469,7 +472,10 @@ export const gitForensicsAdapter = {
     if (headRes && headRes.failed) {
       failed = true;
       partialHistory = true;
-      notifications.push({ level: 'warning', message: 'git-forensics HEAD cat-file --batch scan failed or timed out' });
+      notifications.push({ level: 'warning', message: 'git-forensics HEAD cat-file --batch scan failed' });
+    } else if (headRes && headRes.timedOut) {
+      partialHistory = true;
+      notifications.push({ level: 'warning', message: 'git-forensics softTimeoutMs reached during HEAD scan; partial findings emitted' });
     }
     const remHist = remainingBudgetMs(startMs, bounds.softTimeoutMs);
     const histRes = remHist > 0 ? await stageDBatchScan(
@@ -519,12 +525,15 @@ export const gitForensicsAdapter = {
         }
       },
       Math.max(1000, remHist)
-    ) : { failed: true };
+    ) : { failed: false, timedOut: true };
 
     if (histRes && histRes.failed) {
       failed = true;
       partialHistory = true;
-      notifications.push({ level: 'warning', message: 'git-forensics cat-file --batch scan failed or timed out' });
+      notifications.push({ level: 'warning', message: 'git-forensics cat-file --batch scan failed' });
+    } else if (histRes && histRes.timedOut) {
+      partialHistory = true;
+      notifications.push({ level: 'warning', message: 'git-forensics softTimeoutMs reached during history scan; partial findings emitted' });
     }
 
     for (const f of headFallbackFindings.values()) findings.push(f);

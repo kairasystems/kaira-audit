@@ -816,21 +816,21 @@ body{height:100dvh;min-height:100dvh}
 }
         .kaira-bundle-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.04em;background:rgba(34,197,94,.14);color:#22c55e;border:1px solid rgba(34,197,94,.35);white-space:nowrap}
         .kaira-arch-chip{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10px;background:rgba(139,92,246,.16);color:#c4b5fd;border:1px solid rgba(139,92,246,.32)}
-        .kaira-popover{background:var(--bg1);color:var(--t1);border:1px solid var(--b2);border-radius:10px;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);max-width:340px;font-size:11px;z-index:50}
+        .kaira-popover{background:var(--bg1);color:var(--t1);border:1px solid var(--border2);border-radius:10px;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);max-width:340px;font-size:11px;z-index:50}
         @supports (position-area: block-end){.kaira-popover{inset:auto;margin:6px 0 0;position-area:block-end span-inline-end;position-try-fallbacks:flip-block,flip-inline}}
         .kaira-triage-rail{display:flex;flex-direction:column;gap:8px;padding:8px}
         .kaira-ratchet-bar{display:flex;gap:4px;flex-wrap:wrap}
-        .kaira-ratchet-btn{flex:1;min-width:58px;padding:4px 6px;border-radius:6px;border:1px solid var(--b1);background:var(--bg0);color:var(--t2);font-size:10px;cursor:pointer}
+        .kaira-ratchet-btn{flex:1;min-width:58px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--bg0);color:var(--t2);font-size:10px;cursor:pointer}
         .kaira-ratchet-btn.active{border-color:var(--acc);color:var(--acc);background:rgba(56,189,248,.12);font-weight:600}
-        .kaira-finding-card{text-align:left;width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--b1);background:var(--bg0);color:var(--t1);cursor:pointer;display:flex;flex-direction:column;gap:4px}
+        .kaira-finding-card{text-align:left;width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg0);color:var(--t1);cursor:pointer;display:flex;flex-direction:column;gap:4px}
         .kaira-finding-card.active{border-color:var(--acc);background:rgba(56,189,248,.10)}
         .kaira-secret-shield{padding:10px 12px;border-radius:8px;background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.45);color:#fca5a5;font-size:11px;font-weight:700;letter-spacing:.03em;margin-bottom:10px}
         .kaira-canvas-hud{position:absolute;top:12px;left:12px;right:12px;z-index:18;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
         .kaira-canvas-hud>*{pointer-events:auto}
-        .kaira-hud-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:rgba(15,23,42,.88);border:1px solid var(--b2);color:var(--t2);font-size:10px;backdrop-filter:blur(6px)}
+        .kaira-hud-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--bg1);border:1px solid var(--border2);color:var(--t1);font-size:10px;backdrop-filter:blur(6px)}
         .kaira-unmapped-banner{padding:6px 10px;border-radius:8px;background:rgba(245,158,11,.16);border:1px solid rgba(245,158,11,.45);color:#fcd34d;font-size:11px;font-weight:600}
-        .kaira-blast-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;border-radius:8px;background:rgba(15,23,42,.88);border:1px solid rgba(139,92,246,.45);color:#e2e8f0;font-size:10px}
-        .kaira-snippet{margin:8px 0;padding:8px 10px;border-radius:6px;background:var(--bg0);border:1px solid var(--b1);font-family:var(--mono);font-size:11px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+        .kaira-blast-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;border-radius:8px;background:var(--bg1);border:1px solid rgba(139,92,246,.45);color:var(--t1);font-size:10px}
+        .kaira-snippet{margin:8px 0;padding:8px 10px;border-radius:6px;background:var(--bg0);border:1px solid var(--border);font-family:'JetBrains Mono',monospace;font-size:11px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
         @media (prefers-reduced-motion: reduce){.kaira-blast-path,.kaira-finding-card{transition:none!important;animation:none!important}}
     </style>
 </head>
@@ -12923,6 +12923,7 @@ function App(){
     var _trAdp=useState('all'),triageAdapter=_trAdp[0],setTriageAdapter=_trAdp[1];
     var _iso=useState(false),isolateSubgraph=_iso[0],setIsolateSubgraph=_iso[1];
     var _ste=useState(false),showTestEdges=_ste[0],setShowTestEdges=_ste[1];
+    var _nf=useState(null),nodeFilterPath=_nf[0],setNodeFilterPath=_nf[1];
     var _copyMsg=useState(''),copyFeedback=_copyMsg[0],setCopyFeedback=_copyMsg[1];
     var _m=useState('details'),rightTab=_m[0],setRightTab=_m[1];
     var _m2=useState(null),drillDown=_m2[0],setDrillDown=_m2[1];// {type:'issue'|'pattern'|'security'|'suggestion'|'duplicate', data:...}
@@ -12940,8 +12941,6 @@ function App(){
     var _y=useState(new Set()),expandedFns=_y[0],setExpandedFns=_y[1];
     var _z=useState(false),showUnused=_z[0],setShowUnused=_z[1];
     var _aa=useState({spacing:280,linkDist:105,viewMode:'force',vizType:'graph',showLabels:true,curvedLinks:true}),graphConfig=_aa[0],setGraphConfig=_aa[1];
-    var _iso=useState(false),isolateSubgraph=_iso[0],setIsolateSubgraph=_iso[1];
-    var _ste=useState(false),showTestEdges=_ste[0],setShowTestEdges=_ste[1];
     var graphAutoFittedRef=useRef('');
     var userZoomedGraphRef=useRef(false);
     var blastTiersRef=useRef(null);
@@ -13334,44 +13333,28 @@ function App(){
     },[]);
 
     useEffect(function(){
-        var probe=document.createElement('div');
-        try{probe.popover='hint';}catch(e){probe=null;}
-        if(probe&&probe.popover!=='hint'){
-            var onBeforeToggle=function(ev){
-                var target=ev.target;
-                if(ev.newState==='open'&&target&&target.getAttribute&&target.getAttribute('popover')==='hint'&&target.id&&document.querySelector('[popovertarget="'+target.id+'"]')){
-                    target.popover='auto';
-                }
-            };
-            document.addEventListener('beforetoggle',onBeforeToggle,true);
-        }
-        var onToggle=function(ev){
-            var target=ev.target;
-            if(!target||!target.id)return;
-            var triggers=document.querySelectorAll('[popovertarget="'+target.id+'"]');
-            triggers.forEach(function(btn){btn.setAttribute('aria-expanded',ev.newState==='open'?'true':'false');});
-        };
-        document.addEventListener('toggle',onToggle,true);
-        return function(){document.removeEventListener('toggle',onToggle,true);};
-    },[]);
-
-    useEffect(function(){
         if(localSourceKind!=='bundle'||!kairaBundle)return;
         function onTriageKey(e){
             if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;
             if(e.key==='Escape'&&selectedFindingId){setSelectedFindingId(null);return;}
             if(e.key==='j'||e.key==='J'||e.key==='k'||e.key==='K'){
-                var list=filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !selected||!selected.path||item.path===selected.path;});
+                var list=filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !nodeFilterPath||item.path===nodeFilterPath;});
                 if(!list.length)return;
                 var idx=list.findIndex(function(item){return item.id===selectedFindingId;});
                 var nextIdx=(e.key==='j'||e.key==='J')?Math.min(list.length-1,idx+1):Math.max(0,idx<=0?0:idx-1);
-                setSelectedFindingId(list[nextIdx].id);
-                if(list[nextIdx].path&&typeof selectFile==='function'){selectFile(list[nextIdx].path);}
+                var chosen=list[nextIdx];
+                setSelectedFindingId(chosen.id);
+                if(chosen.blastRadius&&chosen.blastRadius.graphMapped===false){
+                    setSelected(null);
+                    setBlastRadius(null);
+                }else if(chosen.path&&typeof selectFile==='function'){
+                    selectFile(chosen.path,{keepQueue:true});
+                }
             }
         }
         document.addEventListener('keydown',onTriageKey);
         return function(){document.removeEventListener('keydown',onTriageKey);};
-    },[localSourceKind,kairaBundle,selected,selectedFindingId,triageRatchet,triageQuery,triageTier,triageLevel,triageAdapter]);
+    },[localSourceKind,kairaBundle,nodeFilterPath,selectedFindingId,triageRatchet,triageQuery,triageTier,triageLevel,triageAdapter]);
 
     function parseUrl(url){
         if(!url||typeof url!=='string')return null;
@@ -13510,6 +13493,7 @@ function App(){
         setLocalSourceKind('bundle');
         setLeftTab('triage');
         setSelectedFindingId(null);
+        setNodeFilterPath(null);
         setSelected(null);
         setBlastRadius(null);
         setRepoInfo({owner:'local',repo:bundlePayload.manifest.repo||'bundle',name:bundlePayload.manifest.repo||'bundle'});
@@ -14549,17 +14533,31 @@ function App(){
         }
     }
 
-    var selectFile=useCallback(function(path){
+    var selectFile=useCallback(function(path,opts){
         if(!data)return;
         var file=data.files.find(function(f){return f.path===path;});
         if(file){
             setSelected(file);
+            if(localSourceKind==='bundle'&&!(opts&&opts.keepQueue)){
+                setNodeFilterPath(path);
+            }
             setRightTab('details');
             if(isMobile){
                 setMobilePanel('details');
                 setLegendCollapsed(true);
             }
-            var blast=calcBlast(path,data.connections,data.files);
+            var blast=(localSourceKind==='bundle'&&file.blast)?{
+                count:file.blast.directDependents||0,
+                directDependents:file.blast.directDependents||0,
+                transitiveDependents:file.blast.transitiveDependents||0,
+                testDependents:file.blast.testDependents||0,
+                fnsUsed:file.blast.fnsUsed||0,
+                affected:Array.isArray(file.blast.affected)?file.blast.affected:[],
+                transitive:Array.isArray(file.blast.transitive)?file.blast.transitive:[],
+                testAffected:Array.isArray(file.blast.testAffected)?file.blast.testAffected:[],
+                score:file.blast.score||0,
+                tier:file.blast.tier||'low'
+            }:calcBlast(path,data.connections,data.files);
             setBlastRadius(blast);
             setOwnership(null);
             setExpandedFns(new Set());
@@ -18061,6 +18059,7 @@ function App(){
             ),
             React.createElement('div',{className:'topbar-actions'},
                 localSourceKind==='bundle'&&kairaBundle&&React.createElement(React.Fragment,null,
+                    kairaBundle.manifest&&kairaBundle.manifest.repo&&React.createElement('span',{className:'kaira-arch-chip',style:{fontWeight:600}},kairaBundle.manifest.repo),
                     React.createElement('span',{className:'kaira-bundle-badge'},'READ-ONLY BUNDLE · 0 RAW SOURCE'),
                     (data&&data.archetypes&&Array.isArray(data.archetypes.archetypes)?data.archetypes.archetypes:[]).map(function(a){
                         return React.createElement('span',{key:a,className:'kaira-arch-chip'},a);
@@ -18120,12 +18119,12 @@ function App(){
                             React.createElement('div',{style:{marginBottom:8}},React.createElement('label',null,'SARIF Level '),React.createElement('select',{value:triageLevel,onChange:function(e){setTriageLevel(e.target.value);}},['all','error','warning','note'].map(function(l){return React.createElement('option',{key:l,value:l},l);}))),
                             React.createElement('div',null,React.createElement('label',null,'Adapter '),React.createElement('select',{value:triageAdapter,onChange:function(e){setTriageAdapter(e.target.value);}},['all'].concat(Array.from(new Set(kairaBundle.findings.map(function(x){return x.adapterId;})))).map(function(a){return React.createElement('option',{key:a,value:a},a);})))
                         ),
-                        selected&&selected.path&&React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',fontSize:10,padding:'4px 6px',background:'var(--bg3)',borderRadius:4,marginBottom:6}},
-                            React.createElement('span',null,'Node: '+selected.path),
-                            React.createElement('button',{type:'button',className:'top-btn',style:{padding:'0 5px'},onClick:function(){setSelected(null);setBlastRadius(null);}},'All files')
+                        nodeFilterPath&&React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',fontSize:10,padding:'4px 6px',background:'var(--bg3)',borderRadius:4,marginBottom:6}},
+                            React.createElement('span',null,'Node: '+nodeFilterPath),
+                            React.createElement('button',{type:'button',className:'top-btn',style:{padding:'0 5px'},onClick:function(){setNodeFilterPath(null);}},'All files')
                         ),
-                        filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !selected||!selected.path||item.path===selected.path;}).map(function(item){
-                            return React.createElement('button',{key:item.id,type:'button',className:'kaira-finding-card'+(selectedFindingId===item.id?' active':''),onClick:function(){setSelectedFindingId(item.id);if(typeof selectFile==='function'){selectFile(item.path);}else{var matchedFile=data&&data.files&&data.files.find(function(f){return f.path===item.path;});if(matchedFile){setSelected(matchedFile);}}}},
+                        filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !nodeFilterPath||item.path===nodeFilterPath;}).map(function(item){
+                            return React.createElement('button',{key:item.id,type:'button',className:'kaira-finding-card'+(selectedFindingId===item.id?' active':''),onClick:function(){setSelectedFindingId(item.id);if(item.blastRadius&&item.blastRadius.graphMapped===false){setSelected(null);setBlastRadius(null);}else if(typeof selectFile==='function'){selectFile(item.path,{keepQueue:true});}else{var matchedFile=data&&data.files&&data.files.find(function(f){return f.path===item.path;});if(matchedFile){setSelected(matchedFile);}else{setSelected(null);setBlastRadius(null);}}}},
                                 React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:6}},
                                     React.createElement('strong',{style:{fontSize:11}},item.ruleId),
                                     React.createElement('span',{className:'badge'},String(item.priorityScore))
@@ -18292,7 +18291,7 @@ function App(){
                             )
                         );
                     })(),
-                    graphConfig.vizType==='graph'&&React.createElement('div',{className:'blast-hud'},
+                    localSourceKind!=='bundle'&&graphConfig.vizType==='graph'&&React.createElement('div',{className:'blast-hud'},
                         selected&&blastTiers&&blastTiers.pathSamples&&blastTiers.pathSamples.length>0&&React.createElement('div',{className:'blast-breadcrumbs'},
                             React.createElement('span',{style:{fontWeight:600,color:'var(--t0)',marginRight:4}},'Blast Path:'),
                             blastTiers.pathSamples[0].map(function(p,idx){

@@ -6,6 +6,9 @@ import path, { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { discoverSecondOpinionBin } from './adapters/second-opinion.mjs';
+import { findBinaryOnPath } from './process-utils.mjs';
+
+export { findBinaryOnPath };
 import { astGrepAdapter } from './adapters/ast-grep.mjs';
 import { clippyAdapter } from './adapters/clippy.mjs';
 import { mypyAdapter } from './adapters/mypy.mjs';
@@ -24,40 +27,6 @@ const OPTIONAL_ADAPTER_SPECS = [
   osvScannerAdapter,
   semgrepAdapter,
 ].map((a) => ({ id: a.id, binaries: a.binaries }));
-
-export function findBinaryOnPath(name, options = {}) {
-  const platform = options.platform || process.platform;
-  const pathEnv = options.pathEnv !== undefined ? options.pathEnv : process.env.PATH || '';
-  if (!name || !pathEnv) return null;
-
-  const delimiter = platform === 'win32' ? ';' : ':';
-  const dirs = pathEnv.split(delimiter).filter(Boolean);
-  const pathExtRaw =
-    options.pathExt !== undefined
-      ? options.pathExt
-      : process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM';
-  const extensions =
-    platform === 'win32'
-      ? ['', ...pathExtRaw.split(';').filter(Boolean).map((ext) => ext.toLowerCase())]
-      : [''];
-
-  for (const dir of dirs) {
-    for (const ext of extensions) {
-      const candidate = join(dir, ext && !name.toLowerCase().endsWith(ext) ? name + ext : name);
-      try {
-        const stat = fs.statSync(candidate);
-        if (!stat.isFile()) continue;
-        if (platform !== 'win32') {
-          fs.accessSync(candidate, fs.constants.X_OK);
-        }
-        return candidate;
-      } catch {
-        continue;
-      }
-    }
-  }
-  return null;
-}
 
 function checkNodeRuntime(nodeVersion) {
   const version = String(nodeVersion || process.versions.node).replace(/^v/, '');

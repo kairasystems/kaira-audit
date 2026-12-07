@@ -126,7 +126,6 @@ export function isSecretExemptPath(relPath) {
   return (
     filePath.startsWith('vendor/') ||
     filePath.startsWith('.kaira-audit/') ||
-    filePath.startsWith('tests/fixtures/') ||
     filePath === '.kaira-audit.baseline.json' ||
     filePath === '.kaira-audit.waivers.json'
   );

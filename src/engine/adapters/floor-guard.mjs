@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
+import { isTestFile } from '../graph/parsers.mjs';
 import { runHardenedGit } from '../process-utils.mjs';
 
 const SUPPRESSIONS_RE =
@@ -10,7 +11,6 @@ const STUBS_RE =
 const SKIPS_RE =
   /\.(?:skip|only|todo)\b|\bxit\(|\bxdescribe\(|@pytest\.mark\.skip|@unittest\.skip|\bt\.Skip\(/;
 
-const IS_TEST_RE = /(?:^|\/)(?:test|tests|__tests__)\/|(?:\.(?:test|spec)\.|_test\.|test_)/i;
 const IS_DOC_RE = /\.(?:md|mdx|txt)$/i;
 const IS_SELF_GUARD_RE = /(?:^|\/)(?:floor-guard|test-guards)\.mjs$/;
 
@@ -98,7 +98,7 @@ export const floorGuardAdapter = {
         } else if (line.startsWith('+++ ')) {
           const newFile = pathOf(line.slice(4));
           file = newFile === '/dev/null' ? oldFile : newFile;
-          if (newFile === '/dev/null' && !isIgnored(file) && IS_TEST_RE.test(file)) {
+          if (newFile === '/dev/null' && !isIgnored(file) && isTestFile(file)) {
             findings.push({
               adapterId: 'floor-guard',
               ruleId: 'floor-guard/test-deleted',

@@ -22,7 +22,7 @@ Last reviewed: 2026-12-07 by @kairasystems
 ## Measured, not yet enforced (Ratchets)
 | Metric | Today | Direction |
 |---|---|---|
-| Slice 1+ engine & CLI test count | 75 | must not fall |
+| Slice 1+ engine & CLI test count | 77 | must not fall |
 | `src/` + `cli/` line coverage | 87.56% | must not fall |
 | Self-dogfooding scan (`kaira-audit scan .`) | pass (Slice 3) | must not regress |
 
