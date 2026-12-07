@@ -97,6 +97,8 @@ function parseScanArgs(rest) {
     requireAdapters: [],
     archetypes: null,
     baseRef: null,
+    maxCommits: undefined,
+    allRefs: false,
     json: false,
   };
   let positionalSeen = false;
@@ -115,6 +117,11 @@ function parseScanArgs(rest) {
     else if (tok === '--require' && rest[i + 1]) opts.requireAdapters.push(...rest[++i].split(','));
     else if (tok === '--archetype' && rest[i + 1]) opts.archetypes = rest[++i].split(',');
     else if (tok === '--base' && rest[i + 1]) opts.baseRef = rest[++i];
+    else if (tok === '--max-commits' && rest[i + 1] !== undefined) {
+      const n = Number(rest[++i]);
+      if (!Number.isInteger(n) || n < 0) return { kind: 'error', message: `Invalid --max-commits: ${rest[i]}` };
+      opts.maxCommits = n;
+    } else if (tok === '--all-refs') opts.allRefs = true;
     else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
     else if (!positionalSeen) {
       opts.targetDir = tok;
@@ -302,6 +309,8 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         requireAdapters: parsed.requireAdapters,
         archetypes: parsed.archetypes || undefined,
         baseRef: parsed.baseRef || undefined,
+        maxCommits: parsed.maxCommits,
+        allRefs: parsed.allRefs,
         toolVersion: CLI_VERSION,
       });
       if (parsed.json) {

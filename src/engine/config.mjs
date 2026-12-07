@@ -45,6 +45,7 @@ export async function loadRepoConfig(repoRoot, options = {}) {
       skip: [],
       with: [],
       adapters: {},
+      forensics: {},
     };
   }
 
@@ -101,6 +102,25 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     }
   }
 
+  const forensics = {};
+  if (parsed.forensics !== undefined) {
+    if (!parsed.forensics || typeof parsed.forensics !== 'object' || Array.isArray(parsed.forensics)) {
+      throw new ConfigValidationError(`Invalid "forensics" in ${filePath}: expected object`);
+    }
+    const numKeys = ['maxCommits', 'maxBlobs', 'maxBlobBytes', 'softTimeoutMs', 'bloatWarnBytes', 'bloatErrorBytes', 'packWarnBytes'];
+    for (const k of numKeys) {
+      if (parsed.forensics[k] !== undefined) {
+        if (!Number.isInteger(parsed.forensics[k]) || parsed.forensics[k] < 0) {
+          throw new ConfigValidationError(`Invalid forensics.${k} in ${filePath}`);
+        }
+        forensics[k] = parsed.forensics[k];
+      }
+    }
+    if (parsed.forensics.allRefs !== undefined) {
+      forensics.allRefs = Boolean(parsed.forensics.allRefs);
+    }
+  }
+
   return {
     exists: true,
     path: filePath,
@@ -112,5 +132,6 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     skip: asStringArray(parsed['skip'], 'skip'),
     with: asStringArray(parsed.with, 'with'),
     adapters,
+    forensics,
   };
 }

@@ -1,0 +1,487 @@
+import { createHmac, randomBytes } from 'node:crypto';
+import { SECRET_PATTERNS, redactFinding } from '../redaction.mjs';
+import { spawnHardenedGit } from '../runner.mjs';
+
+const DEFAULTS = {
+  maxCommits: 1000,
+  maxBlobs: 10000,
+  maxBlobBytes: 512 * 1024,
+  softTimeoutMs: 90000,
+  allRefs: false,
+  bloatWarnBytes: 1024 * 1024,
+  bloatErrorBytes: 10 * 1024 * 1024,
+  packWarnBytes: 100 * 1024 * 1024,
+};
+
+const ZERO_OID = '0000000000000000000000000000000000000000';
+const LFS_PREFIX = 'version https://git-lfs.github.com/spec/v1';
+
+async function collectGitStdout(args, cwd, timeoutMs = 15000) {
+  const proc = spawnHardenedGit(args, { cwd, timeoutMs });
+  const chunks = [];
+  proc.stdout.on('data', (c) => chunks.push(c));
+  proc.stdin.end();
+  const { exitCode, timedOut } = await proc.waitForExit();
+  return { exitCode, timedOut, buffer: Buffer.concat(chunks) };
+}
+
+function isSecretScanExemptPath(filePath) {
+  const p = String(filePath || '').replace(/\\/g, '/');
+  return (
+    p.startsWith('vendor/') ||
+    p.startsWith('tests/fixtures/') ||
+    p.startsWith('.kaira-audit/') ||
+    p === '.kaira-audit.baseline.json' ||
+    p === '.kaira-audit.waivers.json'
+  );
+}
+
+function isBinaryBuffer(buf) {
+  const slice = buf.subarray(0, Math.min(buf.length, 8192));
+  return slice.includes(0);
+}
+
+async function stageAHeadIndex(cwd) {
+  const headBlobs = new Map();
+  const { exitCode, buffer } = await collectGitStdout(['ls-tree', '-r', '-l', '-z', 'HEAD'], cwd, 20000);
+  if (exitCode !== 0) return headBlobs;
+  const entries = buffer.toString('utf8').split('\0');
+  for (const entry of entries) {
+    if (!entry) continue;
+    const tabIdx = entry.indexOf('\t');
+    if (tabIdx < 0) continue;
+    const meta = entry.slice(0, tabIdx).trim().split(/\s+/);
+    const filePath = entry.slice(tabIdx + 1);
+    const type = meta[1];
+    const oid = meta[2];
+    const size = Number(meta[3]);
+    if (type === 'blob' && oid && oid !== ZERO_OID) {
+      headBlobs.set(oid, { path: filePath, size: Number.isFinite(size) ? size : 0 });
+    }
+  }
+  return headBlobs;
+}
+
+async function stageBHistoryWalk(cwd, bounds, startMs) {
+  const args = [
+    'log',
+    '--raw',
+    '--no-abbrev',
+    '--no-renames',
+    '--no-textconv',
+    '--no-ext-diff',
+    '-z',
+    '--format=COMMIT%x00%H%x00%ct',
+  ];
+  if (bounds.maxCommits > 0) {
+    args.push('-n', String(bounds.maxCommits + 1));
+  }
+  args.push(bounds.allRefs ? '--all' : 'HEAD');
+
+  const { buffer } = await collectGitStdout(args, cwd, Math.max(10000, bounds.softTimeoutMs));
+  const tokens = buffer.toString('utf8').split('\0');
+  const uniqueBlobs = new Map();
+  let commitCount = 0;
+  let currentCommit = null;
+  let truncatedCommits = false;
+  let truncatedBlobs = false;
+  let timedOutSoft = false;
+
+  for (let i = 0; i < tokens.length; i++) {
+    if (Date.now() - startMs >= bounds.softTimeoutMs) {
+      timedOutSoft = true;
+      break;
+    }
+    const tok = tokens[i];
+    if (!tok) continue;
+    const trimmed = tok.replace(/^\n+/, '');
+
+    if (trimmed === 'COMMIT') {
+      const sha = tokens[i + 1] || '';
+      i += 2; // skip sha + timestamp
+      commitCount += 1;
+      if (bounds.maxCommits > 0 && commitCount > bounds.maxCommits) {
+        truncatedCommits = true;
+        break;
+      }
+      currentCommit = sha;
+      continue;
+    }
+
+    if (trimmed.startsWith(':') && currentCommit) {
+      const parts = trimmed.slice(1).split(/\s+/);
+      const oldOid = parts[2];
+      const newOid = parts[3];
+      const filePath = tokens[i + 1] || '';
+      i += 1;
+
+      for (const oid of [newOid, oldOid]) {
+        if (!oid || oid === ZERO_OID) continue;
+        if (!uniqueBlobs.has(oid)) {
+          if (uniqueBlobs.size >= bounds.maxBlobs) {
+            truncatedBlobs = true;
+            continue;
+          }
+          uniqueBlobs.set(oid, {
+            oid,
+            path: filePath,
+            earliestCommitSha: currentCommit,
+            occurrences: 1,
+          });
+        } else {
+          const rec = uniqueBlobs.get(oid);
+          rec.earliestCommitSha = currentCommit;
+          rec.occurrences += 1;
+        }
+      }
+    }
+  }
+
+  return { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft };
+}
+
+async function stageCBatchCheck(cwd, oids, timeoutMs) {
+  const sizes = new Map();
+  if (oids.length === 0) return sizes;
+  const proc = spawnHardenedGit(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
+    cwd,
+    timeoutMs,
+  });
+
+  const chunks = [];
+  proc.stdout.on('data', (c) => chunks.push(c));
+
+  for (const oid of oids) {
+    if (!proc.stdin.write(`${oid}\n`)) {
+      await new Promise((r) => proc.stdin.once('drain', r));
+    }
+  }
+  proc.stdin.end();
+  await proc.waitForExit();
+
+  const text = Buffer.concat(chunks).toString('utf8');
+  for (const line of text.split(/\r?\n/)) {
+    if (!line) continue;
+    const parts = line.split(' ');
+    if (parts.length >= 3 && parts[1] === 'blob') {
+      const size = Number(parts[2]);
+      if (Number.isFinite(size)) sizes.set(parts[0], size);
+    }
+  }
+  return sizes;
+}
+
+async function readCountObjectsBytes(cwd) {
+  const { exitCode, buffer } = await collectGitStdout(['count-objects', '-v'], cwd, 10000);
+  if (exitCode !== 0) return 0;
+  let kib = 0;
+  for (const line of buffer.toString('utf8').split(/\r?\n/)) {
+    const m = /^(?:size|size-pack):\s*(\d+)/.exec(line.trim());
+    if (m) kib += Number(m[1]);
+  }
+  return kib * 1024;
+}
+
+async function stageDBatchScan(cwd, oids, onBlob, timeoutMs) {
+  if (oids.length === 0) return;
+  const proc = spawnHardenedGit(['cat-file', '--batch'], { cwd, timeoutMs });
+
+  let buf = Buffer.alloc(0);
+  let state = 'header';
+  let curOid = '';
+  let curType = '';
+  let curSize = 0;
+
+  const parseAvailable = () => {
+    while (true) {
+      if (state === 'header') {
+        const nl = buf.indexOf(10);
+        if (nl < 0) return;
+        const headerLine = buf.subarray(0, nl).toString('utf8').trim();
+        buf = buf.subarray(nl + 1);
+        const parts = headerLine.split(' ');
+        if (parts.length >= 3 && parts[1] === 'blob') {
+          curOid = parts[0];
+          curType = parts[1];
+          curSize = Number(parts[2]);
+          state = 'body';
+        }
+      } else {
+        if (buf.length < curSize + 1) return;
+        const body = buf.subarray(0, curSize);
+        buf = buf.subarray(curSize + 1);
+        state = 'header';
+        if (curType === 'blob') {
+          onBlob(curOid, body);
+        }
+      }
+    }
+  };
+
+  proc.stdout.on('data', (chunk) => {
+    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
+    parseAvailable();
+  });
+
+  for (const oid of oids) {
+    if (!proc.stdin.write(`${oid}\n`)) {
+      await new Promise((r) => proc.stdin.once('drain', r));
+    }
+  }
+  proc.stdin.end();
+  await proc.waitForExit();
+  parseAvailable();
+}
+
+function scanBlobTextForSecrets(text, hmacKey) {
+  const hits = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    for (const pattern of SECRET_PATTERNS) {
+      pattern.regex.lastIndex = 0;
+      const m = pattern.regex.exec(line);
+      if (m) {
+        if (pattern.id === 'private-key' && /placeholder\s*[:=]/i.test(line)) {
+          pattern.regex.lastIndex = 0;
+          continue;
+        }
+        const digest = createHmac('sha256', hmacKey).update(m[0]).digest('hex');
+        hits.push({
+          ruleId: `secret/${pattern.id}`,
+          ruleName: pattern.name,
+          line: i + 1,
+          digest,
+        });
+      }
+      pattern.regex.lastIndex = 0;
+    }
+  }
+  return hits;
+}
+
+export const gitForensicsAdapter = {
+  id: 'git-forensics',
+  kind: 'builtin',
+  profiles: ['forensics'],
+  defaultTimeoutMs: 120000,
+  async run(context = {}) {
+    const startMs = Date.now();
+    const cwd = context.repoRoot || process.cwd();
+    const bounds = { ...DEFAULTS, ...(context.forensics || {}) };
+    if (context.maxCommits !== undefined) bounds.maxCommits = context.maxCommits;
+    if (context.allRefs !== undefined) bounds.allRefs = context.allRefs;
+    if (context.bloatWarnBytes !== undefined) bounds.bloatWarnBytes = context.bloatWarnBytes;
+    if (context.bloatErrorBytes !== undefined) bounds.bloatErrorBytes = context.bloatErrorBytes;
+    const workingTreeSecretsActive = context.workingTreeSecretsActive !== false;
+
+    const notifications = [];
+    const findings = [];
+    let partialHistory = false;
+
+    const topRes = await collectGitStdout(['rev-parse', '--show-toplevel'], cwd, 10000);
+    if (topRes.exitCode !== 0) {
+      notifications.push({ level: 'note', message: 'git-forensics skipped: target is not a Git repository' });
+      return { findings, notifications, partialHistory: false };
+    }
+
+    const shallowRes = await collectGitStdout(['rev-parse', '--is-shallow-repository'], cwd, 10000);
+    if (shallowRes.buffer.toString('utf8').trim() === 'true') {
+      partialHistory = true;
+      notifications.push({ level: 'warning', message: 'Shallow Git repository detected; history forensics is partial' });
+    }
+
+    // Stage A: HEAD index
+    const headBlobs = await stageAHeadIndex(cwd);
+
+    // Stage B: Bounded history walk
+    const { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft } = await stageBHistoryWalk(cwd, bounds, startMs);
+    if (truncatedCommits || truncatedBlobs || timedOutSoft) {
+      partialHistory = true;
+      const reasons = [
+        truncatedCommits ? `maxCommits=${bounds.maxCommits}` : null,
+        truncatedBlobs ? `maxBlobs=${bounds.maxBlobs}` : null,
+        timedOutSoft ? `softTimeoutMs=${bounds.softTimeoutMs}` : null,
+      ].filter(Boolean);
+      notifications.push({
+        level: 'warning',
+        message: `Git history scan truncated (${reasons.join(', ')}); partial findings emitted`,
+      });
+    }
+
+    // Union of HEAD + history OIDs
+    const allBlobMeta = new Map();
+    for (const [oid, info] of headBlobs.entries()) {
+      allBlobMeta.set(oid, { oid, path: info.path, inHead: true, earliestCommitSha: null, occurrences: 1 });
+    }
+    for (const [oid, info] of uniqueBlobs.entries()) {
+      if (allBlobMeta.has(oid)) {
+        const existing = allBlobMeta.get(oid);
+        existing.earliestCommitSha = info.earliestCommitSha;
+        existing.occurrences = info.occurrences;
+      } else {
+        allBlobMeta.set(oid, {
+          oid,
+          path: info.path,
+          inHead: false,
+          earliestCommitSha: info.earliestCommitSha,
+          occurrences: info.occurrences,
+        });
+      }
+    }
+
+    // Stage C: Exact blob sizes & bloat detection
+    const allOids = Array.from(allBlobMeta.keys());
+    const sizes = await stageCBatchCheck(cwd, allOids, Math.max(10000, bounds.softTimeoutMs));
+
+    const headScanOids = [];
+    const histScanOids = [];
+    let totalScannedBytes = 0;
+    let deletedBytes = 0;
+
+    for (const [oid, meta] of allBlobMeta.entries()) {
+      const size = sizes.get(oid) || 0;
+      totalScannedBytes += size;
+      if (!meta.inHead) deletedBytes += size;
+
+      if (size >= bounds.bloatWarnBytes) {
+        const isErr = size >= bounds.bloatErrorBytes;
+        const mib = (size / (1024 * 1024)).toFixed(2);
+        findings.push({
+          adapterId: 'git-forensics',
+          ruleId: 'git-forensics/blob-bloat',
+          level: isErr ? 'error' : 'warning',
+          category: 'bloat',
+          path: meta.path,
+          line: 1,
+          in_head: meta.inHead,
+          blob_oid: oid,
+          commit_sha: meta.earliestCommitSha,
+          message: `Oversized tracked blob (${mib} MiB) in ${meta.path}${meta.inHead ? '' : ' (historical deleted blob)'}`,
+          snippet: null,
+        });
+      } else if (size > 0 && size <= bounds.maxBlobBytes && !isSecretScanExemptPath(meta.path)) {
+        if (meta.inHead) headScanOids.push(oid);
+        else histScanOids.push(oid);
+      }
+    }
+
+    // Packfile & deleted-blob ratio checks
+    const storeBytes = await readCountObjectsBytes(cwd);
+    if (storeBytes >= bounds.packWarnBytes) {
+      findings.push({
+        adapterId: 'git-forensics',
+        ruleId: 'git-forensics/pack-bloat',
+        level: 'warning',
+        category: 'bloat',
+        path: '.git',
+        line: 1,
+        in_head: true,
+        blob_oid: null,
+        commit_sha: null,
+        message: `Git object store size (${(storeBytes / (1024 * 1024)).toFixed(1)} MiB) exceeds warning threshold`,
+        snippet: null,
+      });
+    }
+    if (totalScannedBytes >= 10 * 1024 * 1024 && deletedBytes / totalScannedBytes >= 0.5) {
+      findings.push({
+        adapterId: 'git-forensics',
+        ruleId: 'git-forensics/deleted-blob-bloat',
+        level: 'warning',
+        category: 'bloat',
+        path: '.git',
+        line: 1,
+        in_head: false,
+        blob_oid: null,
+        commit_sha: null,
+        message: `Deleted historical blobs account for ${Math.round((deletedBytes / totalScannedBytes) * 100)}% of scanned Git bytes`,
+        snippet: null,
+      });
+    }
+
+    // Stage D: Backpressured streaming cat-file --batch with RAM-only ephemeral HMAC
+    const hmacKey = randomBytes(32);
+    const headSecretHmacs = new Set();
+    const headFallbackFindings = new Map();
+
+    await stageDBatchScan(
+      cwd,
+      headScanOids,
+      (oid, body) => {
+        if (isBinaryBuffer(body)) return;
+        const text = body.toString('utf8');
+        if (text.startsWith(LFS_PREFIX)) return;
+        const meta = allBlobMeta.get(oid);
+        for (const hit of scanBlobTextForSecrets(text, hmacKey)) {
+          headSecretHmacs.add(hit.digest);
+          if (!workingTreeSecretsActive) {
+            const key = `${hit.ruleId}|${meta.path}|${hit.digest}`;
+            if (!headFallbackFindings.has(key)) {
+              headFallbackFindings.set(
+                key,
+                redactFinding({
+                  adapterId: 'git-forensics',
+                  ruleId: hit.ruleId,
+                  ruleName: hit.ruleName,
+                  category: 'secret',
+                  level: 'error',
+                  path: meta.path,
+                  line: hit.line,
+                  in_head: true,
+                  blob_oid: oid,
+                  commit_sha: meta.earliestCommitSha,
+                  snippet: null,
+                })
+              );
+            }
+          }
+        }
+      },
+      Math.max(10000, bounds.softTimeoutMs)
+    );
+
+    const historicalSecrets = new Map();
+    await stageDBatchScan(
+      cwd,
+      histScanOids,
+      (oid, body) => {
+        if (isBinaryBuffer(body)) return;
+        const text = body.toString('utf8');
+        if (text.startsWith(LFS_PREFIX)) return;
+        const meta = allBlobMeta.get(oid);
+        for (const hit of scanBlobTextForSecrets(text, hmacKey)) {
+          const isLiveInHead = headSecretHmacs.has(hit.digest);
+          if (isLiveInHead) continue;
+          const key = `${hit.ruleId}|${meta.path}|${hit.digest}`;
+          if (!historicalSecrets.has(key)) {
+            historicalSecrets.set(key, {
+              finding: redactFinding({
+                adapterId: 'git-forensics',
+                ruleId: hit.ruleId,
+                ruleName: hit.ruleName,
+                category: 'secret',
+                level: 'error',
+                path: meta.path,
+                line: hit.line,
+                in_head: isLiveInHead,
+                blob_oid: oid,
+                commit_sha: meta.earliestCommitSha,
+                snippet: null,
+              }),
+              occurrencesInHistory: meta.occurrences,
+            });
+          } else {
+            const existing = historicalSecrets.get(key);
+            existing.occurrencesInHistory += meta.occurrences;
+          }
+        }
+      },
+      Math.max(10000, bounds.softTimeoutMs)
+    );
+
+    for (const f of headFallbackFindings.values()) findings.push(f);
+    for (const entry of historicalSecrets.values()) findings.push(entry.finding);
+
+    return { findings, notifications, partialHistory };
+  },
+};

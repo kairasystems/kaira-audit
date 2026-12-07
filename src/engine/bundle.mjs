@@ -57,6 +57,7 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
     repo: manifestMeta.repo || '',
     profile: manifestMeta.profile || 'fast',
     baselineRef: manifestMeta.baselineRef || null,
+    partialHistory: Boolean(manifestMeta.partialHistory),
     priorityModel: PRIORITY_MODEL,
     priorityLabel: PRIORITY_TRANSPARENCY_LABEL,
     artifacts: {

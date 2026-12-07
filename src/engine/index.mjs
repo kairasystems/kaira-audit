@@ -38,6 +38,7 @@ export {
 } from './graph/analyzer.mjs';
 export { graphAstAdapter } from './adapters/graph-ast.mjs';
 export { floorGuardAdapter } from './adapters/floor-guard.mjs';
+export { gitForensicsAdapter } from './adapters/git-forensics.mjs';
 export {
   PreWriteLeakGuardError,
   SECRET_PATTERNS,
@@ -73,7 +74,11 @@ export {
 export { DEFAULT_CONFIG_FILE, ConfigValidationError, loadRepoConfig } from './config.mjs';
 export {
   EXTERNAL_ADAPTERS,
+  HARDENED_GIT_PREFIX,
+  HARDENED_GIT_ENV,
   buildScrubbedEnv,
+  spawnStreamingCommand,
+  spawnHardenedGit,
   runExternalCommand,
   selectAdapters,
   runAudit,

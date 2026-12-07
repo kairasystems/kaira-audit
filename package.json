@@ -30,6 +30,7 @@
     "test:slice3": "node --test tests/redaction-and-ratchet.test.mjs tests/scoring-and-bundle.test.mjs",
     "test:slice4": "node --test tests/viewer-server.test.mjs tests/viewer-bundle-hydration.test.mjs tests/ui-canvas-polish.test.mjs",
     "test:slice5": "node --test tests/adapters-external.test.mjs tests/runner-profiles.test.mjs",
+    "test:slice6": "node --test tests/adapter-git-forensics.test.mjs",
     "doctor": "node cli/kaira-audit.mjs doctor",
     "lint:security": "ast-grep scan --config scripts/ast-grep/sgconfig.yml src cli"
   }

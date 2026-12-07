@@ -1,10 +1,11 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { astGrepAdapter } from './adapters/ast-grep.mjs';
 import { clippyAdapter } from './adapters/clippy.mjs';
 import { floorGuardAdapter } from './adapters/floor-guard.mjs';
+import { gitForensicsAdapter } from './adapters/git-forensics.mjs';
 import { graphAstAdapter } from './adapters/graph-ast.mjs';
 import { mypyAdapter } from './adapters/mypy.mjs';
 import { osvScannerAdapter } from './adapters/osv-scanner.mjs';
@@ -45,13 +46,14 @@ const ALL_KNOWN_ADAPTER_IDS = new Set([
   'graph-ast',
   'secrets',
   'floor-guard',
+  'git-forensics',
   ...EXTERNAL_BY_ID.keys(),
 ]);
 
 const PROFILE_DEFAULTS = {
   fast: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff'],
   deep: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'mypy', 'clippy', 'osv-scanner', 'semgrep'],
-  forensics: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff'],
+  forensics: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'git-forensics'],
   llm: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff'],
 };
 
@@ -78,6 +80,69 @@ export function buildScrubbedEnv(extra = {}) {
     }
   }
   return { ...env, ...extra };
+}
+
+export const HARDENED_GIT_PREFIX = [
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.pager=cat',
+  '-c', 'core.quotePath=false',
+  '--no-pager',
+  '--no-optional-locks',
+];
+
+export const HARDENED_GIT_ENV = {
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_OPTIONAL_LOCKS: '0',
+  LC_ALL: 'C',
+};
+
+export function spawnStreamingCommand(binary, args, options = {}) {
+  const child = spawn(binary, args, {
+    cwd: options.cwd || process.cwd(),
+    env: buildScrubbedEnv(options.env || {}),
+    shell: false,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  let timedOut = false;
+  let timer = null;
+  if (options.timeoutMs && options.timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, options.timeoutMs);
+  }
+
+  const exitPromise = new Promise((resolveExit) => {
+    child.on('error', (err) => {
+      if (timer) clearTimeout(timer);
+      resolveExit({ exitCode: 1, timedOut, error: err });
+    });
+    child.on('close', (code) => {
+      if (timer) clearTimeout(timer);
+      resolveExit({ exitCode: typeof code === 'number' ? code : 1, timedOut, error: null });
+    });
+  });
+
+  return {
+    child,
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    waitForExit: () => exitPromise,
+    kill: () => {
+      if (timer) clearTimeout(timer);
+      child.kill();
+    },
+  };
+}
+
+export function spawnHardenedGit(gitArgs, options = {}) {
+  return spawnStreamingCommand(options.gitBin || 'git', [...HARDENED_GIT_PREFIX, ...gitArgs], {
+    ...options,
+    env: { ...HARDENED_GIT_ENV, ...(options.env || {}) },
+  });
 }
 
 export async function runExternalCommand(binary, args, options = {}) {
@@ -201,6 +266,7 @@ export async function runAudit(options = {}) {
   let graph = { files: [], connections: [], cycles: [], stats: { files: 0 } };
   let blastByFile = {};
   let executionError = false;
+  let partialHistory = false;
 
   // 1. Built-in graph-ast adapter
   if (selectedSet.has('graph-ast')) {
@@ -245,6 +311,25 @@ export async function runAudit(options = {}) {
       executionSuccessful: true,
       notifications: fgRes.notifications || [],
       findings: fgRes.findings || [],
+    });
+  }
+
+  // 3b. Built-in git-forensics adapter
+  if (selectedSet.has('git-forensics')) {
+    const gfRes = await gitForensicsAdapter.run({
+      repoRoot,
+      workingTreeSecretsActive: selectedSet.has('secrets'),
+      forensics: repoConfig.forensics,
+      maxCommits: options.maxCommits,
+      allRefs: options.allRefs,
+    });
+    if (gfRes.partialHistory) partialHistory = true;
+    rawRuns.push({
+      adapterId: 'git-forensics',
+      toolName: 'kaira-audit/git-forensics',
+      executionSuccessful: true,
+      notifications: gfRes.notifications || [],
+      findings: gfRes.findings || [],
     });
   }
 
@@ -380,6 +465,7 @@ export async function runAudit(options = {}) {
       repo: basename(repoRoot),
       profile,
       baselineRef: baseline ? baseline.path : null,
+      partialHistory,
     },
   });
 

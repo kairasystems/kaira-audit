@@ -33,6 +33,7 @@ jobs:
       - name: Run active test suite
         run: |
           node --test \
+            tests/adapter-git-forensics.test.mjs \
             tests/adapters-external.test.mjs \
             tests/advertised-extensions.test.mjs \
             tests/cli-kaira-audit.test.mjs \
