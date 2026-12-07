@@ -101,13 +101,13 @@ const VALID_FAIL_ON_CLI = new Set(['error', 'warning', 'note', 'none']);
 function parseScanArgs(rest) {
   const opts = {
     targetDir: '.',
-    profile: 'fast',
+    profile: null,
     outDir: null,
     baselinePath: null,
     noBaseline: false,
     updateBaseline: false,
     waiversPath: null,
-    failOn: 'error',
+    failOn: null,
     withAdapters: [],
     skipAdapters: [],
     requireAdapters: [],
@@ -192,9 +192,13 @@ function parseBaselineArgs(rest) {
   for (let i = 1; i < rest.length; i++) {
     const tok = rest[i];
     if (tok === '--json') opts.json = true;
-    else if (tok === '--baseline' && rest[i + 1]) opts.baselinePath = rest[++i];
-    else if (tok === '--waivers' && rest[i + 1]) opts.waiversPath = rest[++i];
-    else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for baseline: ${tok}` };
+    else if (tok === '--baseline' || tok === '--waivers') {
+      const taken = takeOptionValue(rest, i, tok);
+      if (taken.error) return { kind: 'error', message: taken.error };
+      i = taken.nextIdx;
+      if (tok === '--baseline') opts.baselinePath = taken.value;
+      else opts.waiversPath = taken.value;
+    } else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for baseline: ${tok}` };
     else if (!positionalSeen) {
       opts.targetDir = tok;
       positionalSeen = true;
@@ -211,10 +215,13 @@ function parseViewArgs(rest) {
   for (let i = 0; i < rest.length; i++) {
     const tok = rest[i];
     if (tok === '--no-open') opts.open = false;
-    else if (tok === '--port' && rest[i + 1] !== undefined) {
-      const n = Number(rest[++i]);
+    else if (tok === '--port') {
+      const taken = takeOptionValue(rest, i, tok);
+      if (taken.error) return { kind: 'error', message: taken.error };
+      i = taken.nextIdx;
+      const n = Number(taken.value);
       if (!Number.isInteger(n) || n < 0 || n > 65535) {
-        return { kind: 'error', message: `Invalid port for view: ${rest[i]}` };
+        return { kind: 'error', message: `Invalid port for view: ${taken.value}` };
       }
       opts.port = n;
     } else if (tok.startsWith('-')) {
@@ -347,12 +354,12 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
       const result = await runAudit({
         repoRoot: parsed.targetDir,
         outDir: parsed.outDir || undefined,
-        profile: parsed.profile,
+        profile: parsed.profile || undefined,
         baselinePath: parsed.baselinePath || undefined,
         noBaseline: parsed.noBaseline,
         updateBaseline: parsed.updateBaseline,
         waiversPath: parsed.waiversPath || undefined,
-        failOn: parsed.failOn,
+        failOn: parsed.failOn || undefined,
         withAdapters: parsed.withAdapters,
         skipAdapters: parsed.skipAdapters,
         requireAdapters: parsed.requireAdapters,
@@ -443,6 +450,10 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
           waiversPath: parsed.waiversPath || undefined,
           toolVersion: CLI_VERSION,
         });
+        if (result.exitCode === 2) {
+          io.stderr.write('kaira-audit baseline prune: aborted because one or more required adapters failed.\n');
+          return 2;
+        }
         const activeFps = new Set();
         for (const run of result.sarifLog.runs) {
           for (const r of run.results) {
@@ -464,11 +475,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     io.stderr.write(`kaira-audit: ${err.message}\n`);
     return code;
   }
-
-  io.stderr.write(
-    `kaira-audit: "${parsed.command}" is unavailable in this bootstrap build; run "kaira-audit doctor" or "kaira-audit --help".\n`
-  );
-  return 2;
+  return 0;
 }
 
 function isMainModule() {

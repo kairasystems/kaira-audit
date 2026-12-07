@@ -712,3 +712,103 @@ test('review-remediation: in_head=false forces blastScore=0, redaction guards co
   );
   assert.equal(missingVal.status, 2);
 });
+
+import { matchSecretPatternsOnLine } from '../src/engine/redaction.mjs';
+import { floorGuardAdapter } from '../src/engine/adapters/floor-guard.mjs';
+
+test('review-round2: working-tree secrets scan .env, populate enclosingSymbol, and match multiple secrets per line', async () => {
+  const k1 = 'AKIA' + 'IOSFODNN7EXAMPLE';
+  const k2 = 'AKIA' + 'IOSFODNN7EXAMPL2';
+  const lineHits = matchSecretPatternsOnLine(`a="${k1}" b="${k2}"`);
+  assert.equal(lineHits.length, 2, 'must match multiple same-pattern secrets on one line');
+
+  const repoDir = makeTempDir('kaira-env-sym-');
+  const outDir = path.join(repoDir, '.kaira-audit');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.env'), `AWS_ACCESS_KEY_ID=${k1}\n`, 'utf8');
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'auth.mjs'),
+      `export function loadCreds() {\n  const key = "${k2}";\n  return key;\n}\n`,
+      'utf8'
+    );
+
+    const res = await runAudit({
+      repoRoot: repoDir,
+      outDir,
+      profile: 'fast',
+      skipAdapters: ['ast-grep', 'ruff', 'floor-guard'],
+    });
+    assert.equal(res.exitCode, 1, 'live in_head secrets must fail policy');
+    const secRun = res.sarifLog.runs.find(
+      (r) => r.tool?.driver?.properties?.kaira?.adapterId === 'secrets'
+    );
+    assert.ok(secRun, 'expected secrets SARIF run');
+    const uris = secRun.results.map((r) => r.locations?.[0]?.physicalLocation?.artifactLocation?.uri);
+    assert.ok(uris.includes('.env'), '.env must be scanned by working-tree secrets');
+    const authRes = secRun.results.find(
+      (r) => r.locations?.[0]?.physicalLocation?.artifactLocation?.uri === 'src/auth.mjs'
+    );
+    assert.ok(authRes, 'expected secret finding in src/auth.mjs');
+    assert.equal(authRes.properties.kaira.enclosingSymbol, 'loadCreds');
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('review-round2: floor-guard warns on invalid explicit --base, CLI honors .kaira-audit.json profile, and empty LLM skips with note', async () => {
+  const fgRes = await floorGuardAdapter.run({
+    repoRoot: process.cwd(),
+    baseRef: 'nonexistent-ref-xyz-99999',
+  });
+  assert.equal(fgRes.findings.length, 0);
+  assert.equal(fgRes.notifications.length, 1);
+  assert.equal(fgRes.notifications[0].level, 'warning');
+
+  const dir = makeTempDir('kaira-cfg-cli-');
+  const outDir = path.join(dir, '.kaira-audit');
+  try {
+    fs.writeFileSync(
+      path.join(dir, '.kaira-audit.json'),
+      JSON.stringify({ profile: 'llm', failOn: 'none' }),
+      'utf8'
+    );
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'a.mjs'), 'export const a = 1;\n', 'utf8');
+
+    const res = spawnSync(
+      process.execPath,
+      ['cli/kaira-audit.mjs', 'scan', dir, '--llm-dry-run', '--out', outDir],
+      { cwd: process.cwd(), encoding: 'utf8' }
+    );
+    assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
+    const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.profile, 'llm', 'CLI must not shadow .kaira-audit.json profile');
+
+    // Empty eligible top-k scope skips with note
+    const emptyDir = makeTempDir('kaira-empty-llm-');
+    try {
+      const emptyAudit = await runAudit({
+        repoRoot: emptyDir,
+        outDir: path.join(emptyDir, '.kaira-audit'),
+        profile: 'llm',
+        skipAdapters: ['ast-grep', 'ruff', 'floor-guard'],
+        llmBin: 'C:\\fake\\second-opinion.mjs',
+        llmCommandRunner: async () => {
+          throw new Error('should not spawn on empty scope');
+        },
+      });
+      assert.equal(emptyAudit.exitCode, 0);
+      const llmRun = emptyAudit.sarifLog.runs.find(
+        (r) => r.tool?.driver?.properties?.kaira?.adapterId === 'second-opinion'
+      );
+      assert.ok(llmRun);
+      const notifs = llmRun.invocations?.[0]?.toolExecutionNotifications || [];
+      assert.equal(notifs[0]?.level, 'note');
+    } finally {
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

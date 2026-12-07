@@ -1,12 +1,6 @@
-import { isAbsolute, relative } from 'node:path';
+import { toRepoPosix } from './shared.mjs';
 
 const MYPY_MARKERS = new Set(['pyproject.toml', 'mypy.ini', '.mypy.ini', 'setup.cfg']);
-
-function toRepoPosix(filePath, repoRoot) {
-  if (!filePath) return '';
-  const rel = isAbsolute(filePath) && repoRoot ? relative(repoRoot, filePath) : filePath;
-  return String(rel).replace(/\\/g, '/').replace(/^\.\//, '');
-}
 
 export const mypyAdapter = {
   id: 'mypy',

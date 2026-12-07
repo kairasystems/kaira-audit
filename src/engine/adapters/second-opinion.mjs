@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 
 import { isTestFile } from '../graph/parsers.mjs';
 import { buildScrubbedEnv, runHardenedGit } from '../process-utils.mjs';
+import { isBinaryBuffer } from './shared.mjs';
 import {
   assertSecretSafePayload,
   scrubString,
@@ -104,11 +105,6 @@ function truncateUtf8(str, maxBytes) {
   return buf.toString('utf8');
 }
 
-function isBinaryBuffer(buf) {
-  const slice = buf.subarray(0, Math.min(buf.length, 8192));
-  return slice.includes(0);
-}
-
 async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
   const args = baseRef
     ? ['diff', '--no-textconv', '--no-ext-diff', '--name-only', '-z', baseRef]
@@ -161,7 +157,17 @@ export function assembleScrubbedContextPacket({
     headerText = `${truncateUtf8(headerText, MAX_HEADER_BYTES - 16)}\n...[truncated]\n`;
   }
 
-  const candidates = (files || [])
+  const fileList = Array.isArray(files) ? [...files] : [];
+  if (scopeMode === 'diff') {
+    const known = new Set(fileList.map((f) => (f && typeof f.path === 'string' ? f.path.replace(/\\/g, '/') : '')));
+    for (const dp of diffSet) {
+      if (!known.has(dp) && !isPreSendDeniedPath(dp)) {
+        fileList.push({ path: dp, blastScore: 0 });
+      }
+    }
+  }
+
+  const candidates = fileList
     .filter((f) => {
       if (!f || typeof f.path !== 'string' || isPreSendDeniedPath(f.path)) return false;
       const norm = f.path.replace(/\\/g, '/');
@@ -404,6 +410,11 @@ export async function runSecondOpinionAdapter({
       };
     }
     resolvedDiffFiles = diffLookup.files;
+  } else {
+    const dirtyLookup = await collectDiffFilesIfAvailable(repoRoot, null);
+    if (dirtyLookup.ok && dirtyLookup.files.length > 0) {
+      resolvedDiffFiles = dirtyLookup.files;
+    }
   }
 
   const packet = assembleScrubbedContextPacket({
@@ -416,15 +427,19 @@ export async function runSecondOpinionAdapter({
     graphSummary,
   });
 
-  if (explicitDiffScope && packet.sentFiles.size === 0 && !dryRun) {
+  if (packet.sentFiles.size === 0 && !dryRun) {
     return {
       tool: SECOND_OPINION_TOOL_ID,
       status: 'skipped',
       dryRun: false,
       cached: false,
       findings: [],
-      warnings: [`second-opinion skipped: no eligible changed files in diff against ${baseRef}`],
-      llmMeta: { preset: effectivePreset, scopeMode: 'diff', sentFileCount: 0, cacheHit: false },
+      warnings: [
+        explicitDiffScope
+          ? `second-opinion skipped: no eligible changed files in diff against ${baseRef}`
+          : 'second-opinion skipped: no eligible files to review',
+      ],
+      llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, sentFileCount: 0, cacheHit: false },
     };
   }
 

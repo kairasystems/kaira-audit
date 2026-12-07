@@ -55,7 +55,15 @@ export const floorGuardAdapter = {
     let diffTarget = 'HEAD';
     if (context.baseRef) {
       const mergeBase = (await runGit(['merge-base', context.baseRef, 'HEAD'], top))?.trim();
-      if (mergeBase) diffTarget = mergeBase;
+      if (!mergeBase) {
+        return {
+          findings: [],
+          notifications: [
+            { level: 'warning', message: `floor-guard skipped: could not resolve --base ${context.baseRef}` },
+          ],
+        };
+      }
+      diffTarget = mergeBase;
     }
 
     const trackedDiff = await runGit(['diff', '--no-textconv', '--no-ext-diff', '--unified=0', diffTarget, '--'], top);

@@ -1,4 +1,4 @@
-import { isAbsolute, relative } from 'node:path';
+import { toRepoPosix } from './shared.mjs';
 
 const LOCKFILES = new Set([
   'package-lock.json',
@@ -12,12 +12,6 @@ const LOCKFILES = new Set([
   'composer.lock',
   'pom.xml',
 ]);
-
-function toRepoPosix(filePath, repoRoot) {
-  if (!filePath) return '';
-  const rel = isAbsolute(filePath) && repoRoot ? relative(repoRoot, filePath) : filePath;
-  return String(rel).replace(/\\/g, '/').replace(/^\.\//, '');
-}
 
 function mapOsvLevel(severity) {
   const s = String(severity || '').toUpperCase();

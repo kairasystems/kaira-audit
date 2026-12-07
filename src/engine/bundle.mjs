@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFileAtomic } from './fs/atomic.mjs';
-import { assertSecretSafePayload } from './redaction.mjs';
+import { assertSecretSafePayload, scrubDeep } from './redaction.mjs';
 import { PRIORITY_MODEL, PRIORITY_TRANSPARENCY_LABEL } from './scoring.mjs';
 
 export const BUNDLE_SCHEMA_VERSION = 1;
@@ -61,8 +61,9 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
     summary: summarizeSarif(sarifLog),
   };
 
-  assertSecretSafePayload(manifest, 'manifest.json');
-  const manifestText = JSON.stringify(manifest, null, 2) + '\n';
+  const safeManifest = scrubDeep(manifest);
+  assertSecretSafePayload(safeManifest, 'manifest.json');
+  const manifestText = JSON.stringify(safeManifest, null, 2) + '\n';
 
   const sarifPath = join(outDir, 'findings.sarif.json');
   const graphPath = join(outDir, 'graph.json');

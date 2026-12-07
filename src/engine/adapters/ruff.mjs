@@ -1,12 +1,6 @@
-import { isAbsolute, relative } from 'node:path';
+import { toRepoPosix } from './shared.mjs';
 
 const PY_MARKERS = new Set(['pyproject.toml', 'ruff.toml', '.ruff.toml', 'requirements.txt']);
-
-function toRepoPosix(filePath, repoRoot) {
-  if (!filePath) return '';
-  const rel = isAbsolute(filePath) && repoRoot ? relative(repoRoot, filePath) : filePath;
-  return String(rel).replace(/\\/g, '/').replace(/^\.\//, '');
-}
 
 function mapRuffLevel(code) {
   const c = String(code || '');

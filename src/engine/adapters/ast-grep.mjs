@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { join } from 'node:path';
+import { toRepoPosix } from './shared.mjs';
 
 const CONFIG_CANDIDATES = [
   'sgconfig.yml',
@@ -7,12 +8,6 @@ const CONFIG_CANDIDATES = [
   'scripts/ast-grep/sgconfig.yml',
   '.ast-grep/sgconfig.yml',
 ];
-
-function toRepoPosix(filePath, repoRoot) {
-  if (!filePath) return '';
-  const rel = isAbsolute(filePath) && repoRoot ? relative(repoRoot, filePath) : filePath;
-  return String(rel).replace(/\\/g, '/').replace(/^\.\//, '');
-}
 
 export const astGrepAdapter = {
   id: 'ast-grep',

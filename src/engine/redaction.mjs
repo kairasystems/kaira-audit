@@ -192,6 +192,32 @@ function hasMixedSecretCharset(val) {
   return classes >= 2 && !/^[a-z-]+$/.test(val);
 }
 
+export function matchSecretPatternsOnLine(line) {
+  if (typeof line !== 'string' || line.length === 0) return [];
+  const matches = [];
+  for (const pattern of SECRET_PATTERNS) {
+    pattern.regex.lastIndex = 0;
+    let m;
+    while ((m = pattern.regex.exec(line)) !== null) {
+      if (m[0].length === 0) {
+        pattern.regex.lastIndex += 1;
+        continue;
+      }
+      if (pattern.id === 'private-key' && /placeholder\s*[:=]/i.test(line)) {
+        continue;
+      }
+      matches.push({
+        ruleId: `secret/${pattern.id}`,
+        ruleName: pattern.name,
+        value: m[0],
+        column: m.index + 1,
+      });
+    }
+    pattern.regex.lastIndex = 0;
+  }
+  return matches;
+}
+
 export function scanWorkingTreeSecrets(files) {
   const findings = [];
   for (const file of files || []) {
@@ -207,37 +233,28 @@ export function scanWorkingTreeSecrets(files) {
       const lineNum = i + 1;
       const lhs = extractAssignmentLhs(line);
       const enclosingSymbol = resolveEnclosingSymbol(file.functions, lineNum);
-      let matchedOnLine = false;
+      const lineMatches = matchSecretPatternsOnLine(line);
+      const matchedOnLine = lineMatches.length > 0;
 
-      for (const pattern of SECRET_PATTERNS) {
-        pattern.regex.lastIndex = 0;
-        const m = pattern.regex.exec(line);
-        if (m) {
-          if (pattern.id === 'private-key' && /placeholder\s*[:=]/i.test(line)) {
-            pattern.regex.lastIndex = 0;
-            continue;
-          }
-          matchedOnLine = true;
-          findings.push(
-            redactFinding({
-              adapterId: 'secrets',
-              ruleId: `secret/${pattern.id}`,
-              ruleName: pattern.name,
-              category: 'secret',
-              level: 'error',
-              path: filePath,
-              line: lineNum,
-              column: m.index + 1,
-              in_head: true,
-              blob_oid: null,
-              commit_sha: null,
-              enclosingSymbol,
-              assignmentLhs: lhs,
-              snippet: null,
-            })
-          );
-        }
-        pattern.regex.lastIndex = 0;
+      for (const hit of lineMatches) {
+        findings.push(
+          redactFinding({
+            adapterId: 'secrets',
+            ruleId: hit.ruleId,
+            ruleName: hit.ruleName,
+            category: 'secret',
+            level: 'error',
+            path: filePath,
+            line: lineNum,
+            column: hit.column,
+            in_head: true,
+            blob_oid: null,
+            commit_sha: null,
+            enclosingSymbol,
+            assignmentLhs: lhs,
+            snippet: null,
+          })
+        );
       }
 
       if (!matchedOnLine && !isTestFile(filePath)) {

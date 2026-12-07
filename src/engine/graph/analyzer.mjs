@@ -239,6 +239,13 @@ export async function analyzeFiles(rawFiles, options = {}) {
     archetypes,
   };
 
+  const functionsByPath = new Map();
+  for (const f of parsedFiles) {
+    if (f && f.path && Array.isArray(f.functions) && f.functions.length > 0) {
+      functionsByPath.set(f.path, f.functions);
+    }
+  }
+
   return {
     graph,
     connections,
@@ -251,6 +258,7 @@ export async function analyzeFiles(rawFiles, options = {}) {
     stats,
     health,
     blastByFile,
+    functionsByPath,
   };
 }
 

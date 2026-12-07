@@ -32,7 +32,8 @@ import { ConfigValidationError, loadRepoConfig } from './config.mjs';
 import { findBinaryOnPath } from './doctor.mjs';
 import { assignFingerprints } from './fingerprints.mjs';
 import { collectRepoFiles } from './fs/collect.mjs';
-import { isIncluded, isOversized } from './graph/parsers.mjs';
+import { isBinaryBuffer } from './adapters/shared.mjs';
+import { isOversized } from './graph/parsers.mjs';
 import {
   DEFAULT_BASELINE_FILE,
   applyBaselineAndWaivers,
@@ -209,19 +210,19 @@ function collectEntrypoints(repoRoot, graphFiles) {
 function readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPath = null) {
   const entries = collectRepoFiles(repoRoot, {
     excludePatterns: excludePatterns || [],
-    isIncluded,
   });
   const out = [];
   for (const entry of entries) {
     if (isOversized(entry.size)) continue;
-    let content;
+    let buf;
     try {
-      content = fs.readFileSync(entry.fullPath, 'utf8');
+      buf = fs.readFileSync(entry.fullPath);
     } catch (err) {
       void err;
       continue;
     }
-    if (content.includes('\0')) continue;
+    if (isBinaryBuffer(buf)) continue;
+    const content = buf.toString('utf8');
     const functions = functionsByPath && functionsByPath.get(entry.path) ? functionsByPath.get(entry.path) : [];
     out.push({ path: entry.path, content, functions });
   }
@@ -259,6 +260,7 @@ export async function runAudit(options = {}) {
   const rawRuns = [];
   let graph = { files: [], connections: [], cycles: [], stats: { files: 0 } };
   let blastByFile = {};
+  let functionsByPath = new Map();
   let executionError = false;
   let partialHistory = false;
 
@@ -271,6 +273,7 @@ export async function runAudit(options = {}) {
     });
     graph = graphRes.graph;
     blastByFile = graphRes.analysis.blastByFile || {};
+    functionsByPath = graphRes.analysis.functionsByPath || new Map();
     rawRuns.push({
       adapterId: 'graph-ast',
       toolName: 'kaira-audit/graph-ast',
@@ -282,12 +285,6 @@ export async function runAudit(options = {}) {
 
   // 2. Built-in working-tree secret detector
   if (selectedSet.has('secrets')) {
-    const functionsByPath = new Map();
-    for (const f of graph?.files || []) {
-      if (f && f.path && Array.isArray(f.functions)) {
-        functionsByPath.set(f.path, f.functions);
-      }
-    }
     const secretFiles = readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPath);
     const secretFindings = scanWorkingTreeSecrets(secretFiles);
     rawRuns.push({
@@ -479,7 +476,7 @@ export async function runAudit(options = {}) {
       toolName: 'kaira-audit/second-opinion',
       executionSuccessful: !llmRequiredFail && llmRes.status !== 'error',
       notifications: (llmRes.warnings || []).map((w) => ({
-        level: llmRequiredFail ? 'error' : 'warning',
+        level: llmRequiredFail ? 'error' : llmRes.status === 'skipped' ? 'note' : 'warning',
         message: w,
       })),
       findings: (llmRes.findings || []).map((f) => ({

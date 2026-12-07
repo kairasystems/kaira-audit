@@ -86,7 +86,7 @@ function buildResult(finding) {
     result.suppressions = finding.suppressions;
   }
 
-  return result;
+  return scrubDeep(result);
 }
 
 export function buildSarifLog({ runs = [], toolVersion = '0.1.0' } = {}) {

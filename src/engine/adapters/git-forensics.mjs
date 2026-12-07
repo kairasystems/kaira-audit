@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { SECRET_PATTERNS, isSecretExemptPath, redactFinding } from '../redaction.mjs';
+import { isSecretExemptPath, matchSecretPatternsOnLine, redactFinding } from '../redaction.mjs';
 import { spawnHardenedGit } from '../process-utils.mjs';
+import { isBinaryBuffer } from './shared.mjs';
 
 const DEFAULTS = {
   maxCommits: 1000,
@@ -56,11 +57,6 @@ function isSecretScanExemptPath(filePath) {
   return isSecretExemptPath(filePath);
 }
 
-function isBinaryBuffer(buf) {
-  const slice = buf.subarray(0, Math.min(buf.length, 8192));
-  return slice.includes(0);
-}
-
 async function stageAHeadIndex(cwd) {
   const headBlobs = new Map();
   const { exitCode, buffer } = await collectGitStdout(['ls-tree', '-r', '-l', '-z', 'HEAD'], cwd, 20000);
@@ -98,14 +94,15 @@ async function stageBHistoryWalk(cwd, bounds, startMs) {
   }
   args.push(bounds.allRefs ? '--all' : 'HEAD');
 
-  const { buffer } = await collectGitStdout(args, cwd, Math.max(10000, bounds.softTimeoutMs));
+  const { exitCode, timedOut, buffer } = await collectGitStdout(args, cwd, Math.max(10000, bounds.softTimeoutMs));
+  const gitLogFailed = exitCode !== 0 || timedOut;
   const tokens = buffer.toString('utf8').split('\0');
   const uniqueBlobs = new Map();
   let commitCount = 0;
   let currentCommit = null;
   let truncatedCommits = false;
   let truncatedBlobs = false;
-  let timedOutSoft = false;
+  let timedOutSoft = timedOut;
 
   for (let i = 0; i < tokens.length; i++) {
     if (Date.now() - startMs >= bounds.softTimeoutMs) {
@@ -159,7 +156,7 @@ async function stageBHistoryWalk(cwd, bounds, startMs) {
     }
   }
 
-  return { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft };
+  return { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft, gitLogFailed };
 }
 
 async function stageCBatchCheck(cwd, oids, timeoutMs) {
@@ -256,24 +253,14 @@ function scanBlobTextForSecrets(text, hmacKey) {
   const hits = [];
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    for (const pattern of SECRET_PATTERNS) {
-      pattern.regex.lastIndex = 0;
-      const m = pattern.regex.exec(line);
-      if (m) {
-        if (pattern.id === 'private-key' && /placeholder\s*[:=]/i.test(line)) {
-          pattern.regex.lastIndex = 0;
-          continue;
-        }
-        const digest = createHmac('sha256', hmacKey).update(m[0]).digest('hex');
-        hits.push({
-          ruleId: `secret/${pattern.id}`,
-          ruleName: pattern.name,
-          line: i + 1,
-          digest,
-        });
-      }
-      pattern.regex.lastIndex = 0;
+    for (const hit of matchSecretPatternsOnLine(lines[i])) {
+      const digest = createHmac('sha256', hmacKey).update(hit.value).digest('hex');
+      hits.push({
+        ruleId: hit.ruleId,
+        ruleName: hit.ruleName,
+        line: i + 1,
+        digest,
+      });
     }
   }
   return hits;
@@ -314,7 +301,12 @@ export const gitForensicsAdapter = {
     const headBlobs = await stageAHeadIndex(cwd);
 
     // Stage B: Bounded history walk
-    const { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft } = await stageBHistoryWalk(cwd, bounds, startMs);
+    const { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft, gitLogFailed } = await stageBHistoryWalk(cwd, bounds, startMs);
+    let failed = Boolean(gitLogFailed);
+    if (gitLogFailed) {
+      partialHistory = true;
+      notifications.push({ level: 'warning', message: 'git-forensics git log history walk failed or timed out' });
+    }
     if (truncatedCommits || truncatedBlobs || timedOutSoft) {
       partialHistory = true;
       const reasons = [
@@ -331,12 +323,13 @@ export const gitForensicsAdapter = {
     // Union of HEAD + history OIDs
     const allBlobMeta = new Map();
     for (const [oid, info] of headBlobs.entries()) {
-      allBlobMeta.set(oid, { oid, path: info.path, inHead: true, earliestCommitSha: null, occurrences: 1 });
+      allBlobMeta.set(oid, { oid, path: info.path, inHead: true, earliestCommitSha: null, earliestOrder: 0, occurrences: 1 });
     }
     for (const [oid, info] of uniqueBlobs.entries()) {
       if (allBlobMeta.has(oid)) {
         const existing = allBlobMeta.get(oid);
         existing.earliestCommitSha = info.earliestCommitSha;
+        existing.earliestOrder = info.earliestOrder ?? 0;
         existing.occurrences = info.occurrences;
       } else {
         allBlobMeta.set(oid, {
@@ -344,13 +337,13 @@ export const gitForensicsAdapter = {
           path: info.path,
           inHead: false,
           earliestCommitSha: info.earliestCommitSha,
+          earliestOrder: info.earliestOrder ?? 0,
           occurrences: info.occurrences,
         });
       }
     }
 
     // Stage C: Exact blob sizes & bloat detection
-    let failed = false;
     const allOids = Array.from(allBlobMeta.keys());
     const stageCRes = await stageCBatchCheck(cwd, allOids, Math.max(10000, bounds.softTimeoutMs));
     const sizes = stageCRes.sizes;
@@ -430,7 +423,7 @@ export const gitForensicsAdapter = {
     const headSecretHmacs = new Set();
     const headFallbackFindings = new Map();
 
-    await stageDBatchScan(
+    const headRes = await stageDBatchScan(
       cwd,
       headScanOids,
       (oid, body) => {
@@ -467,6 +460,11 @@ export const gitForensicsAdapter = {
     );
 
     const historicalSecrets = new Map();
+    if (headRes && headRes.failed) {
+      failed = true;
+      partialHistory = true;
+      notifications.push({ level: 'warning', message: 'git-forensics HEAD cat-file --batch scan failed or timed out' });
+    }
     const histRes = await stageDBatchScan(
       cwd,
       histScanOids,
