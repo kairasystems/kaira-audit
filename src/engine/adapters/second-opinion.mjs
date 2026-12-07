@@ -111,18 +111,30 @@ function isBinaryBuffer(buf) {
 
 async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
   const args = baseRef
-    ? ['diff', '--no-textconv', '--no-ext-diff', '--name-only', `${baseRef}...HEAD`]
-    : ['status', '--porcelain'];
+    ? ['diff', '--no-textconv', '--no-ext-diff', '--name-only', '-z', baseRef]
+    : ['status', '--porcelain', '-z'];
   const res = await runHardenedGit(args, repoRoot, 10000);
-  if (!res || !res.stdout) return [];
+  if (!res) return { ok: false, files: [] };
+  if (!res.stdout) return { ok: true, files: [] };
   const out = [];
-  for (const rawLine of res.stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const rel = baseRef ? line : line.slice(3).trim().replace(/^"|"$/g, '');
-    if (rel && !isPreSendDeniedPath(rel)) out.push(rel.replace(/\\/g, '/'));
+  const entries = res.stdout.split('\0');
+  for (let i = 0; i < entries.length; i++) {
+    const raw = entries[i];
+    if (!raw) continue;
+    let rel;
+    if (baseRef) {
+      rel = raw;
+    } else {
+      const status = raw.slice(0, 2);
+      rel = raw.slice(3);
+      if (status.includes('R') || status.includes('C')) {
+        i += 1; // skip original path entry in porcelain -z rename/copy
+      }
+    }
+    const norm = rel.replace(/\\/g, '/');
+    if (norm && !isPreSendDeniedPath(norm)) out.push(norm);
   }
-  return Array.from(new Set(out));
+  return { ok: true, files: Array.from(new Set(out)) };
 }
 
 export function assembleScrubbedContextPacket({
@@ -131,11 +143,13 @@ export function assembleScrubbedContextPacket({
   topK = DEFAULT_TOP_K,
   files = [],
   diffFiles = [],
+  explicitDiffScope = false,
   graphSummary = null,
 } = {}) {
   const maxBytes = getPresetMaxBytes(preset);
   const diffSet = new Set((diffFiles || []).map((f) => String(f).replace(/\\/g, '/')));
-  const scopeMode = diffSet.size > 0 ? 'diff' : 'top-k';
+  const scopeMode = explicitDiffScope || diffSet.size > 0 ? 'diff' : 'top-k';
+  const effectiveTopK = Math.max(1, Number(topK) || DEFAULT_TOP_K);
 
   const headerObj = {
     preset: String(preset || 'diff'),
@@ -163,14 +177,14 @@ export function assembleScrubbedContextPacket({
       if (a.inDiff !== b.inDiff) return a.inDiff ? -1 : 1;
       if (b.blastScore !== a.blastScore) return b.blastScore - a.blastScore;
       return a.path.localeCompare(b.path);
-    })
-    .slice(0, Math.max(1, Number(topK) || DEFAULT_TOP_K));
+    });
 
   const chunks = [headerText];
   let usedBytes = Buffer.byteLength(headerText, 'utf8');
   const sentFiles = new Map();
 
   for (const item of candidates) {
+    if (sentFiles.size >= effectiveTopK) break;
     const absPath = path.join(repoRoot, item.path);
     if (!fs.existsSync(absPath)) continue;
     let rawBuf;
@@ -372,12 +386,25 @@ export async function runSecondOpinionAdapter({
   }
 
   const effectivePreset = String(preset || 'diff').toLowerCase();
-  const resolvedDiffFiles =
-    Array.isArray(diffFiles)
-      ? diffFiles
-      : baseRef
-        ? await collectDiffFilesIfAvailable(repoRoot, baseRef)
-        : [];
+  const explicitDiffScope = Boolean(baseRef);
+  let resolvedDiffFiles = [];
+  if (Array.isArray(diffFiles)) {
+    resolvedDiffFiles = diffFiles;
+  } else if (baseRef) {
+    const diffLookup = await collectDiffFilesIfAvailable(repoRoot, baseRef);
+    if (!diffLookup.ok) {
+      return {
+        tool: SECOND_OPINION_TOOL_ID,
+        status: 'warning',
+        dryRun: Boolean(dryRun),
+        cached: false,
+        findings: [],
+        warnings: [`second-opinion diff lookup failed for --base ${baseRef}`],
+        llmMeta: { preset: effectivePreset, scopeMode: 'diff', cacheHit: false },
+      };
+    }
+    resolvedDiffFiles = diffLookup.files;
+  }
 
   const packet = assembleScrubbedContextPacket({
     repoRoot,
@@ -385,8 +412,21 @@ export async function runSecondOpinionAdapter({
     topK,
     files,
     diffFiles: resolvedDiffFiles,
+    explicitDiffScope,
     graphSummary,
   });
+
+  if (explicitDiffScope && packet.sentFiles.size === 0 && !dryRun) {
+    return {
+      tool: SECOND_OPINION_TOOL_ID,
+      status: 'skipped',
+      dryRun: false,
+      cached: false,
+      findings: [],
+      warnings: [`second-opinion skipped: no eligible changed files in diff against ${baseRef}`],
+      llmMeta: { preset: effectivePreset, scopeMode: 'diff', sentFileCount: 0, cacheHit: false },
+    };
+  }
 
   const cacheKey = computeLlmCacheKey({
     preset: effectivePreset,

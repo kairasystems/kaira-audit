@@ -143,6 +143,27 @@ export function selectAdapters({
   };
 }
 
+function readFilePrefix(filePath, maxBytes = 512) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead).toString('utf8');
+  } catch (err) {
+    void err;
+    return '';
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        void closeErr;
+      }
+    }
+  }
+}
+
 function collectEntrypoints(repoRoot, graphFiles) {
   const entrypoints = new Set();
   const pkgPath = join(repoRoot, 'package.json');
@@ -176,13 +197,9 @@ function collectEntrypoints(repoRoot, graphFiles) {
     if (!f || !f.path) continue;
     const norm = f.path.replace(/\\/g, '/');
     if (norm.endsWith('.py') || norm.startsWith('bin/') || norm.startsWith('cli/')) {
-      try {
-        const head = fs.readFileSync(join(repoRoot, norm), 'utf8').slice(0, 512);
-        if (head.startsWith('#!') || /@(?:app|router)\.(?:get|post|put|delete|patch|route)\b/.test(head)) {
-          entrypoints.add(norm);
-        }
-      } catch (err) {
-        void err;
+      const head = readFilePrefix(join(repoRoot, norm), 512);
+      if (head.startsWith('#!') || /@(?:app|router)\.(?:get|post|put|delete|patch|route)\b/.test(head)) {
+        entrypoints.add(norm);
       }
     }
   }
@@ -307,7 +324,7 @@ export async function runAudit(options = {}) {
       allRefs: options.allRefs,
     });
     if (gfRes.partialHistory) partialHistory = true;
-    const gfRequiredFail = Boolean(gfRes.skippedNonGit && required.has('git-forensics'));
+    const gfRequiredFail = Boolean((gfRes.skippedNonGit || gfRes.failed) && required.has('git-forensics'));
     if (gfRequiredFail) executionError = true;
     rawRuns.push({
       adapterId: 'git-forensics',
