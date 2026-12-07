@@ -33,7 +33,11 @@ export const semgrepAdapter = {
     try {
       parsed = JSON.parse(stdout);
     } catch (err) {
-      throw new Error(`Malformed JSON output from semgrep: ${err.message}`);
+      void err;
+      throw new Error('Malformed JSON output from semgrep');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Unexpected JSON shape from semgrep: expected object');
     }
     return (parsed.results || []).map((item) => {
       const sev = String(item?.extra?.severity || 'WARNING').toUpperCase();

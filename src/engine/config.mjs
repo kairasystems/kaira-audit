@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const DEFAULT_CONFIG_FILE = '.kaira-audit.json';
 
@@ -107,8 +107,15 @@ export async function loadRepoConfig(repoRoot, options = {}) {
         const absRoot = resolve(repoRoot);
         const absCfg = resolve(absRoot, cp);
         const relCfg = relative(absRoot, absCfg);
-        if (!relCfg || relCfg.startsWith('..') || isAbsolute(relCfg)) {
+        if (!relCfg || relCfg === '..' || relCfg.startsWith(`..${sep}`) || isAbsolute(relCfg)) {
           throw new ConfigValidationError(`Invalid adapters.${id}.configPath "${cp}": path escapes repository root`);
+        }
+        if (fs.existsSync(absCfg)) {
+          const realRoot = fs.realpathSync(absRoot);
+          const realCfg = fs.realpathSync(absCfg);
+          if (realCfg !== realRoot && !realCfg.startsWith(realRoot + sep)) {
+            throw new ConfigValidationError(`Invalid adapters.${id}.configPath "${cp}": symlink escapes repository root`);
+          }
         }
         validatedConfigPath = cp;
       }

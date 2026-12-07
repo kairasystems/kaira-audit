@@ -45,9 +45,12 @@ export const astGrepAdapter = {
     try {
       items = JSON.parse(stdout);
     } catch (err) {
-      throw new Error(`Malformed JSON output from ast-grep: ${err.message}`);
+      void err;
+      throw new Error('Malformed JSON output from ast-grep');
     }
-    if (!Array.isArray(items)) return [];
+    if (!Array.isArray(items)) {
+      throw new Error('Unexpected JSON shape from ast-grep: expected array');
+    }
     return items.map((item) => {
       const sev = String(item.severity || 'warning').toLowerCase();
       const level = sev === 'error' ? 'error' : sev === 'warning' ? 'warning' : 'note';

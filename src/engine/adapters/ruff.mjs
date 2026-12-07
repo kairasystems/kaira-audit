@@ -33,9 +33,12 @@ export const ruffAdapter = {
     try {
       items = JSON.parse(stdout);
     } catch (err) {
-      throw new Error(`Malformed JSON output from ruff: ${err.message}`);
+      void err;
+      throw new Error('Malformed JSON output from ruff');
     }
-    if (!Array.isArray(items)) return [];
+    if (!Array.isArray(items)) {
+      throw new Error('Unexpected JSON shape from ruff: expected array');
+    }
     return items.map((item) => ({
       adapterId: 'ruff',
       ruleId: `ruff/${item.code || 'lint'}`,

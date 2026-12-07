@@ -13361,7 +13361,7 @@ function App(){
             if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;
             if(e.key==='Escape'&&selectedFindingId){setSelectedFindingId(null);return;}
             if(e.key==='j'||e.key==='J'||e.key==='k'||e.key==='K'){
-                var list=filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter});
+                var list=filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !selected||!selected.path||item.path===selected.path;});
                 if(!list.length)return;
                 var idx=list.findIndex(function(item){return item.id===selectedFindingId;});
                 var nextIdx=(e.key==='j'||e.key==='J')?Math.min(list.length-1,idx+1):Math.max(0,idx<=0?0:idx-1);
@@ -13371,7 +13371,7 @@ function App(){
         }
         document.addEventListener('keydown',onTriageKey);
         return function(){document.removeEventListener('keydown',onTriageKey);};
-    },[localSourceKind,kairaBundle,selectedFindingId,triageRatchet,triageQuery,triageTier,triageLevel,triageAdapter]);
+    },[localSourceKind,kairaBundle,selected,selectedFindingId,triageRatchet,triageQuery,triageTier,triageLevel,triageAdapter]);
 
     function parseUrl(url){
         if(!url||typeof url!=='string')return null;
