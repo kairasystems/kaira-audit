@@ -1,4 +1,4 @@
-import { toRepoPosix } from './shared.mjs';
+import { parseAdapterJson, toRepoPosix } from './shared.mjs';
 
 const PY_MARKERS = new Set(['pyproject.toml', 'ruff.toml', '.ruff.toml', 'requirements.txt']);
 
@@ -28,17 +28,8 @@ export const ruffAdapter = {
     };
   },
   normalize(stdout, _stderr, context = {}) {
-    if (!stdout || !stdout.trim()) return [];
-    let items;
-    try {
-      items = JSON.parse(stdout);
-    } catch (err) {
-      void err;
-      throw new Error('Malformed JSON output from ruff');
-    }
-    if (!Array.isArray(items)) {
-      throw new Error('Unexpected JSON shape from ruff: expected array');
-    }
+    const items = parseAdapterJson(stdout, 'ruff', 'array');
+    if (!items) return [];
     return items.map((item) => ({
       adapterId: 'ruff',
       ruleId: `ruff/${item.code || 'lint'}`,

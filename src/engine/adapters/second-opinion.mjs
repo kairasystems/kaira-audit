@@ -334,7 +334,7 @@ export function assembleScrubbedContextPacket({
   }
 
   for (const item of candidates) {
-    if (sentFiles.size >= effectiveTopK) break;
+    if (scopeMode !== 'diff' && sentFiles.size >= effectiveTopK) break;
     const absPath = path.join(repoRoot, item.path);
     let lst;
     try {

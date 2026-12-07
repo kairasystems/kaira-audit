@@ -11,3 +11,22 @@ export function isBinaryBuffer(buf) {
   const slice = buf.subarray(0, Math.min(buf.length, 8192));
   return slice.includes(0);
 }
+
+export function parseAdapterJson(stdout, adapterName, expectedType = 'array') {
+  if (!stdout || !stdout.trim()) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch (err) {
+    void err;
+    throw new Error(`Malformed JSON output from ${adapterName}`);
+  }
+  if (expectedType === 'array') {
+    if (!Array.isArray(parsed)) {
+      throw new Error(`Unexpected JSON shape from ${adapterName}: expected array`);
+    }
+  } else if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Unexpected JSON shape from ${adapterName}: expected object`);
+  }
+  return parsed;
+}

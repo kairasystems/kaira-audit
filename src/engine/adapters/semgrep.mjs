@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
-import { toRepoPosix } from './shared.mjs';
+import { parseAdapterJson, toRepoPosix } from './shared.mjs';
 
 const CODE_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|rb|php)$/i;
 
@@ -28,17 +28,8 @@ export const semgrepAdapter = {
     };
   },
   normalize(stdout, _stderr, context = {}) {
-    if (!stdout || !stdout.trim()) return [];
-    let parsed;
-    try {
-      parsed = JSON.parse(stdout);
-    } catch (err) {
-      void err;
-      throw new Error('Malformed JSON output from semgrep');
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Unexpected JSON shape from semgrep: expected object');
-    }
+    const parsed = parseAdapterJson(stdout, 'semgrep', 'object');
+    if (!parsed) return [];
     return (parsed.results || []).map((item) => {
       const sev = String(item?.extra?.severity || 'WARNING').toUpperCase();
       const level = sev === 'ERROR' ? 'error' : sev === 'WARNING' ? 'warning' : 'note';

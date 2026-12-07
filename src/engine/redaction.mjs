@@ -323,9 +323,7 @@ export function assertSecretSafePayload(payload, contextLabel = 'artifact') {
       const results = payload.runs[r]?.results || [];
       for (let i = 0; i < results.length; i++) {
         const res = results[i];
-        const isSecret =
-          res?.properties?.kaira?.category === 'secret' ||
-          (typeof res?.ruleId === 'string' && res.ruleId.startsWith('secret/'));
+        const isSecret = isSecretFinding(res);
         if (!isSecret) continue;
 
         if (Array.isArray(res.fixes) && res.fixes.length > 0) {

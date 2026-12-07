@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
-import { toRepoPosix } from './shared.mjs';
+import { parseAdapterJson, toRepoPosix } from './shared.mjs';
 
 const CONFIG_CANDIDATES = [
   'sgconfig.yml',
@@ -40,17 +40,8 @@ export const astGrepAdapter = {
     };
   },
   normalize(stdout, _stderr, context = {}) {
-    if (!stdout || !stdout.trim()) return [];
-    let items;
-    try {
-      items = JSON.parse(stdout);
-    } catch (err) {
-      void err;
-      throw new Error('Malformed JSON output from ast-grep');
-    }
-    if (!Array.isArray(items)) {
-      throw new Error('Unexpected JSON shape from ast-grep: expected array');
-    }
+    const items = parseAdapterJson(stdout, 'ast-grep', 'array');
+    if (!items) return [];
     return items.map((item) => {
       const sev = String(item.severity || 'warning').toLowerCase();
       const level = sev === 'error' ? 'error' : sev === 'warning' ? 'warning' : 'note';

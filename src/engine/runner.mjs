@@ -328,10 +328,15 @@ export async function runAudit(options = {}) {
 
   // 3b. Built-in git-forensics adapter
   if (selectedSet.has('git-forensics')) {
+    const gfAdapterCfg = (repoConfig.adapters && repoConfig.adapters['git-forensics']) || {};
+    const forensicsOpts = {
+      ...(gfAdapterCfg.timeoutMs ? { softTimeoutMs: gfAdapterCfg.timeoutMs } : {}),
+      ...(repoConfig.forensics || {}),
+    };
     const gfRes = await gitForensicsAdapter.run({
       repoRoot,
       workingTreeSecretsActive: selectedSet.has('secrets'),
-      forensics: repoConfig.forensics,
+      forensics: forensicsOpts,
       maxCommits: options.maxCommits,
       allRefs: options.allRefs,
     });

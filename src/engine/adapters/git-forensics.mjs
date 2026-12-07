@@ -53,10 +53,6 @@ async function collectGitStdout(args, cwd, timeoutMs = 15000) {
   return { exitCode, timedOut, buffer: Buffer.concat(chunks) };
 }
 
-function isSecretScanExemptPath(filePath) {
-  return isSecretExemptPath(filePath);
-}
-
 async function stageAHeadIndex(cwd) {
   const headBlobs = new Map();
   const { exitCode, buffer } = await collectGitStdout(['ls-tree', '-r', '-l', '-z', 'HEAD'], cwd, 20000);
@@ -388,7 +384,7 @@ export const gitForensicsAdapter = {
           message: `Oversized tracked blob (${mib} MiB) in ${meta.path}${meta.inHead ? '' : ' (historical deleted blob)'}`,
           snippet: null,
         });
-      } else if (size > 0 && size <= bounds.maxBlobBytes && !isSecretScanExemptPath(meta.path)) {
+      } else if (size > 0 && size <= bounds.maxBlobBytes && !isSecretExemptPath(meta.path)) {
         if (meta.inHead) headScanOids.push(oid);
         else histScanOids.push(oid);
       }
@@ -432,7 +428,8 @@ export const gitForensicsAdapter = {
     const headSecretHmacs = new Set();
     const headFallbackFindings = new Map();
 
-    const headRes = await stageDBatchScan(
+    const remHead = remainingBudgetMs(startMs, bounds.softTimeoutMs);
+    const headRes = remHead > 0 ? await stageDBatchScan(
       cwd,
       headScanOids,
       (oid, body) => {
@@ -465,8 +462,8 @@ export const gitForensicsAdapter = {
           }
         }
       },
-      Math.max(1000, remainingBudgetMs(startMs, bounds.softTimeoutMs))
-    );
+      Math.max(1000, remHead)
+    ) : { failed: false, timedOut: true };
 
     const historicalSecrets = new Map();
     if (headRes && headRes.failed) {

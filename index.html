@@ -10888,6 +10888,11 @@ function normalizeSarifFindingsFromBundle(sarifLog,manifest){
                 enclosingSymbol:kaira.enclosingSymbol||null,
                 assignmentLhs:kaira.assignmentLhs||null,
                 advisory:Boolean(kaira.advisory),
+                confidence:kaira.confidence||null,
+                grounding:kaira.grounding||null,
+                rationale:kaira.rationale||null,
+                suggestedFix:kaira.suggestedFix||null,
+                llmMeta:kaira.llmMeta||null,
                 baselineState:(res&&res.baselineState)||'new',
                 suppressed:suppressions.length>0,
                 suppressions:suppressions,
@@ -13334,30 +13339,40 @@ function App(){
         probeKairaBundle();
     },[]);
 
+    var selectTriageFinding=useCallback(function(item){
+        if(!item)return;
+        setSelectedFindingId(item.id);
+        if(item.blastRadius&&item.blastRadius.graphMapped===false){
+            setSelected(null);
+            setBlastRadius(null);
+            if(isMobile)setMobilePanel('details');
+            return;
+        }
+        if(item.path&&typeof selectFileRef.current==='function'){
+            selectFileRef.current(item.path,{keepQueue:true});
+        }else{
+            setSelected(null);
+            setBlastRadius(null);
+            if(isMobile)setMobilePanel('details');
+        }
+    },[isMobile]);
+
     useEffect(function(){
         if(localSourceKind!=='bundle'||!kairaBundle)return;
         function onTriageKey(e){
             if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.tagName==='SELECT'))return;
             if(e.key==='Escape'&&selectedFindingId){setSelectedFindingId(null);return;}
             if(e.key==='j'||e.key==='J'||e.key==='k'||e.key==='K'){
-                var list=filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !nodeFilterPath||item.path===nodeFilterPath;});
+                var list=filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter,filePath:nodeFilterPath||undefined});
                 if(!list.length)return;
                 var idx=list.findIndex(function(item){return item.id===selectedFindingId;});
                 var nextIdx=(e.key==='j'||e.key==='J')?Math.min(list.length-1,idx+1):Math.max(0,idx<=0?0:idx-1);
-                var chosen=list[nextIdx];
-                setSelectedFindingId(chosen.id);
-                if(chosen.blastRadius&&chosen.blastRadius.graphMapped===false){
-                    setSelected(null);
-                    setBlastRadius(null);
-                    if(isMobile)setMobilePanel('details');
-                }else if(chosen.path&&typeof selectFile==='function'){
-                    selectFile(chosen.path,{keepQueue:true});
-                }
+                selectTriageFinding(list[nextIdx]);
             }
         }
         document.addEventListener('keydown',onTriageKey);
         return function(){document.removeEventListener('keydown',onTriageKey);};
-    },[localSourceKind,kairaBundle,nodeFilterPath,selectedFindingId,triageRatchet,triageQuery,triageTier,triageLevel,triageAdapter]);
+    },[localSourceKind,kairaBundle,nodeFilterPath,selectedFindingId,triageRatchet,triageQuery,triageTier,triageLevel,triageAdapter,selectTriageFinding]);
 
     function parseUrl(url){
         if(!url||typeof url!=='string')return null;
@@ -18126,8 +18141,8 @@ function App(){
                             React.createElement('span',null,'Node: '+nodeFilterPath),
                             React.createElement('button',{type:'button',className:'top-btn',style:{padding:'0 5px'},onClick:function(){setNodeFilterPath(null);}},'All files')
                         ),
-                        filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !nodeFilterPath||item.path===nodeFilterPath;}).map(function(item){
-                            return React.createElement('button',{key:item.id,type:'button',className:'kaira-finding-card'+(selectedFindingId===item.id?' active':''),onClick:function(){setSelectedFindingId(item.id);if(item.blastRadius&&item.blastRadius.graphMapped===false){setSelected(null);setBlastRadius(null);if(isMobile)setMobilePanel('details');}else if(typeof selectFile==='function'){selectFile(item.path,{keepQueue:true});}else{var matchedFile=data&&data.files&&data.files.find(function(f){return f.path===item.path;});if(matchedFile){setSelected(matchedFile);}else{setSelected(null);setBlastRadius(null);if(isMobile)setMobilePanel('details');}}}},
+                        filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter,filePath:nodeFilterPath||undefined}).map(function(item){
+                            return React.createElement('button',{key:item.id,type:'button',className:'kaira-finding-card'+(selectedFindingId===item.id?' active':''),onClick:function(){selectTriageFinding(item);}},
                                 React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:6}},
                                     React.createElement('strong',{style:{fontSize:11}},item.ruleId),
                                     React.createElement('span',{className:'badge'},String(item.priorityScore))
@@ -18360,8 +18375,10 @@ function App(){
                         f.waiver&&React.createElement('div',{className:'kaira-arch-chip',style:{marginBottom:8}},'WAIVED: '+(f.waiver.owner||'')+' · expires '+(f.waiver.expires||'')+(f.waiver.reason?' · '+f.waiver.reason:'')),
                         React.createElement('div',{style:{fontSize:11,marginBottom:8}},f.message),
                         React.createElement('div',{style:{fontSize:10,color:'var(--t3)',marginBottom:8}},f.path+':'+f.line+(f.enclosingSymbol?' · '+f.enclosingSymbol:'')+(f.assignmentLhs?' · '+f.assignmentLhs:'')),
-                        !f.isSecret&&f.snippet&&React.createElement('pre',{className:'kaira-snippet',tabIndex:0,role:'region','aria-label':'Scrubbed snippet'},React.createElement('code',null,f.snippet)),
-                        f.advisory&&React.createElement('div',{className:'kaira-arch-chip',style:{marginBottom:8}},'ADVISORY · NON-BLOCKING'),
+                        !f.isSecret&&f.snippet&&React.createElement('pre',{className:'kaira-snippet',tabIndex:0,role:'region','aria-label':'Scrubbed snippet'},React.createElement('code',null,String(f.snippet).split(/(\[REDACTED:[^\]]+\])/g).map(function(part,idx){return /^\[REDACTED:[^\]]+\]$/.test(part)?React.createElement('span',{key:idx,style:{background:'rgba(239,68,68,.22)',color:'#fca5a5',padding:'0 3px',borderRadius:3,fontWeight:700}},part):part;}))),
+                        f.advisory&&React.createElement('div',{className:'kaira-arch-chip',style:{marginBottom:8}},'ADVISORY · NON-BLOCKING'+(f.confidence?' · '+f.confidence:'')),
+                        f.rationale&&React.createElement('div',{style:{fontSize:11,color:'var(--t2)',marginBottom:6}},React.createElement('strong',null,'Rationale: '),f.rationale),
+                        f.suggestedFix&&React.createElement('div',{style:{fontSize:11,color:'var(--t2)',marginBottom:8}},React.createElement('strong',null,'Suggested fix: '),f.suggestedFix),
                         React.createElement('div',{style:{display:'flex',gap:8,alignItems:'center',marginBottom:10}},
                             React.createElement('button',{type:'button',className:'top-btn',onClick:function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(f.fingerprint).then(function(){setCopyFeedback('Copied kaira/v1');}).catch(function(){setCopyFeedback('Copy failed');});}}},'Copy kaira/v1'),
                             React.createElement('span',{'aria-live':'polite',style:{fontSize:10,color:'var(--t3)'}},copyFeedback)

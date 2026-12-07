@@ -1,4 +1,4 @@
-import { toRepoPosix } from './shared.mjs';
+import { parseAdapterJson, toRepoPosix } from './shared.mjs';
 
 const LOCKFILES = new Set([
   'package-lock.json',
@@ -39,17 +39,8 @@ export const osvScannerAdapter = {
     };
   },
   normalize(stdout, _stderr, context = {}) {
-    if (!stdout || !stdout.trim()) return [];
-    let parsed;
-    try {
-      parsed = JSON.parse(stdout);
-    } catch (err) {
-      void err;
-      throw new Error('Malformed JSON output from osv-scanner');
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Unexpected JSON shape from osv-scanner: expected object');
-    }
+    const parsed = parseAdapterJson(stdout, 'osv-scanner', 'object');
+    if (!parsed) return [];
     const findings = [];
     for (const res of parsed.results || []) {
       const sourcePath = toRepoPosix(res?.source?.path || 'dependencies', context.repoRoot);
