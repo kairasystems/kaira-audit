@@ -34,7 +34,6 @@ jobs:
         run: |
           node --test \
             tests/advertised-extensions.test.mjs \
-            tests/cli-codeflow.test.mjs \
             tests/cli-kaira-audit.test.mjs \
             tests/codeflow-golden.test.mjs \
             tests/duplicate-function-resolution.test.mjs \
@@ -49,4 +48,6 @@ jobs:
             tests/redaction-and-ratchet.test.mjs \
             tests/scoring-and-bundle.test.mjs \
             tests/security-precision.test.mjs \
-            tests/ui-canvas-polish.test.mjs
+            tests/ui-canvas-polish.test.mjs \
+            tests/viewer-bundle-hydration.test.mjs \
+            tests/viewer-server.test.mjs

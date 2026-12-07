@@ -14,6 +14,7 @@ import {
   runDoctor,
   writeBaselineFile,
 } from '../src/engine/index.mjs';
+import { startViewerServer } from '../src/viewer/server.mjs';
 
 const KNOWN_COMMANDS = new Set(['scan', 'view', 'baseline', 'doctor']);
 const CLI_VERSION = ENGINE_VERSION;
@@ -144,6 +145,30 @@ function parseBaselineArgs(rest) {
   return { kind: 'command', command: 'baseline', action, ...opts };
 }
 
+function parseViewArgs(rest) {
+  const opts = { bundleDir: '.kaira-audit', port: 4173, open: true };
+  let positionalSeen = false;
+  for (let i = 0; i < rest.length; i++) {
+    const tok = rest[i];
+    if (tok === '--no-open') opts.open = false;
+    else if (tok === '--port' && rest[i + 1] !== undefined) {
+      const n = Number(rest[++i]);
+      if (!Number.isInteger(n) || n < 0 || n > 65535) {
+        return { kind: 'error', message: `Invalid port for view: ${rest[i]}` };
+      }
+      opts.port = n;
+    } else if (tok.startsWith('-')) {
+      return { kind: 'error', message: `Unknown option for view: ${tok}` };
+    } else if (!positionalSeen) {
+      opts.bundleDir = tok;
+      positionalSeen = true;
+    } else {
+      return { kind: 'error', message: `Unexpected argument for view: ${tok}` };
+    }
+  }
+  return { kind: 'command', command: 'view', ...opts };
+}
+
 export function parseCliArgs(argv) {
   const args = argv.slice(2);
   if (args.length === 0) {
@@ -190,6 +215,7 @@ export function parseCliArgs(argv) {
   }
 
   if (command === 'scan') return parseScanArgs(rest);
+  if (command === 'view') return parseViewArgs(rest);
   if (command === 'baseline') return parseBaselineArgs(rest);
   return { kind: 'command', command, rest };
 }
@@ -289,6 +315,23 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         io.stdout.write(formatScanSummary(result) + '\n');
       }
       return result.exitCode;
+    }
+
+    if (parsed.command === 'view') {
+      const { server } = await startViewerServer({
+        bundleDir: resolve(parsed.bundleDir),
+        port: parsed.port,
+        open: parsed.open,
+        io,
+      });
+      await new Promise((resolveStop) => {
+        const stop = () => {
+          server.close(() => resolveStop());
+        };
+        process.once('SIGINT', stop);
+        process.once('SIGTERM', stop);
+      });
+      return 0;
     }
 
     if (parsed.command === 'baseline') {
