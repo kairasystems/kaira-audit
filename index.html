@@ -76,7 +76,7 @@ body{font-family:'JetBrains Mono',monospace;background:var(--bg0);color:var(--t0
 .resize-handle:hover{background:var(--acc);opacity:0.3}
 .sidebar-section{padding:12px;border-bottom:1px solid var(--border)}
 .sidebar-title{font-size:9px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:1px;margin-bottom:10px}
-.sidebar-scroll{flex:1;overflow-y:auto;padding:8px;min-height:0}
+.sidebar-scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:8px;min-height:0}
 .sidebar-scroll::-webkit-scrollbar{width:6px}
 .sidebar-scroll::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
 .sidebar-tabs{display:flex;flex-shrink:0;border-bottom:1px solid var(--border);background:var(--bg2)}
@@ -101,13 +101,13 @@ body{font-family:'JetBrains Mono',monospace;background:var(--bg0);color:var(--t0
 .view-mode-badge{margin-left:auto;font-size:9px;background:var(--red);color:white;padding:2px 6px;border-radius:8px}
 .stats-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
 .stat-card{background:var(--bg0);border:1px solid var(--border2);border-radius:6px;padding:10px;text-align:center}
-.stat-value{font-size:18px;font-weight:700;color:var(--acc)}
+.stat-value{font-size:18px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums}
 .stat-label{font-size:8px;color:var(--t3);text-transform:uppercase;margin-top:2px}
 .stat-card.warn .stat-value{color:var(--orange)}
 .health-score{display:flex;align-items:center;gap:12px;padding:12px;background:var(--bg0);border-radius:8px}
 .health-ring{width:48px;height:48px;position:relative}
 .health-ring svg{transform:rotate(-90deg)}
-.health-ring-value{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700}
+.health-ring-value{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
 .health-info{flex:1}
 .health-grade{font-size:16px;font-weight:700}
 .health-label{font-size:9px;color:var(--t3)}
@@ -122,8 +122,10 @@ body{font-family:'JetBrains Mono',monospace;background:var(--bg0);color:var(--t0
 .tree-file{display:flex;align-items:center;gap:6px;padding:4px 8px;margin-left:18px;border-radius:4px;cursor:pointer;font-size:10px;color:var(--t2)}
 .tree-file:hover{background:var(--hover);color:var(--t0)}
 .tree-file.active{background:var(--accbg);color:var(--acc)}
-.canvas-area{flex:1;position:relative;background:var(--bg0);overflow:hidden;min-width:0}
+.canvas-area{flex:1;position:relative;background:var(--bg0);overflow:hidden;min-width:0;display:flex;flex-direction:column}
 .canvas-area>svg{width:100%;height:100%;display:block}
+.canvas-stage{flex:1 1 0;position:relative;min-height:0;min-width:0;overflow:hidden}
+.canvas-stage>svg{width:100%;height:100%;display:block}
 .canvas-toolbar{position:absolute;top:12px;left:12px;display:flex;gap:4px;z-index:50}
 .canvas-info{position:absolute;bottom:12px;left:12px;display:flex;gap:8px;z-index:50}
 .canvas-minimap{position:absolute;right:12px;bottom:12px;z-index:50;width:176px;height:118px;background:var(--bg1);border:1px solid var(--border);border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -157,7 +159,7 @@ body{font-family:'JetBrains Mono',monospace;background:var(--bg0);color:var(--t0
 .panel-tab .icon{flex-shrink:0}
 .panel-tab-pill{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:14px;min-width:14px;padding:0 5px;margin:0;border-radius:8px;font-size:8px;font-weight:600;line-height:14px;background:var(--bg3);color:var(--t2)}
 .panel-tab-pill.alert{background:var(--red);color:#fff}
-.panel-content{flex:1;overflow-y:auto;padding:12px}
+.panel-content{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:12px;min-inline-size:0;overflow-wrap:anywhere}
 .panel-content::-webkit-scrollbar{width:6px}
 .panel-content::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
 .card{background:var(--bg0);border:1px solid var(--border2);border-radius:8px;margin-bottom:8px;overflow:hidden}
@@ -167,7 +169,7 @@ body{font-family:'JetBrains Mono',monospace;background:var(--bg0);color:var(--t0
 .card-toggle{font-size:8px;color:var(--t3);transition:transform 0.15s}
 .card-toggle.open{transform:rotate(90deg)}
 .card-body{padding:12px;border-top:1px solid var(--border2);background:var(--bg2)}
-.badge{font-size:9px;font-weight:600;padding:2px 6px;border-radius:6px}
+.badge{font-size:9px;font-weight:600;padding:2px 6px;border-radius:6px;font-variant-numeric:tabular-nums}
 .badge-default{background:var(--bg3);color:var(--t2)}
 .badge-success{background:rgba(34,197,94,0.2);color:var(--green)}
 .badge-warning{background:rgba(255,159,67,0.2);color:var(--orange)}
@@ -817,20 +819,24 @@ body{height:100dvh;min-height:100dvh}
         .kaira-bundle-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.04em;background:rgba(34,197,94,.14);color:#22c55e;border:1px solid rgba(34,197,94,.35);white-space:nowrap}
         .kaira-arch-chip{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10px;background:rgba(139,92,246,.16);color:#c4b5fd;border:1px solid rgba(139,92,246,.32)}
         .kaira-popover{background:var(--bg1);color:var(--t1);border:1px solid var(--border2);border-radius:10px;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);max-width:340px;font-size:11px;z-index:50}
-        @supports (position-area: block-end){.kaira-popover{inset:auto;margin:6px 0 0;position-area:block-end span-inline-end;position-try-fallbacks:flip-block,flip-inline}}
-        .kaira-triage-rail{display:flex;flex-direction:column;gap:8px;padding:8px}
+        @supports (position-area: block-end){.kaira-popover{inset:auto;margin:6px 0 0;position-area:block-end span-inline-end;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline}}
+        .kaira-triage-rail{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;display:flex;flex-direction:column;gap:8px;padding:8px}
         .kaira-ratchet-bar{display:flex;gap:4px;flex-wrap:wrap}
         .kaira-ratchet-btn{flex:1;min-width:58px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--bg0);color:var(--t2);font-size:10px;cursor:pointer}
         .kaira-ratchet-btn.active{border-color:var(--acc);color:var(--acc);background:rgba(56,189,248,.12);font-weight:600}
-        .kaira-finding-card{text-align:left;width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg0);color:var(--t1);cursor:pointer;display:flex;flex-direction:column;gap:4px}
+        .kaira-finding-card{text-align:left;width:100%;min-inline-size:0;overflow-wrap:anywhere;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg0);color:var(--t1);cursor:pointer;display:flex;flex-direction:column;gap:4px}
         .kaira-finding-card.active{border-color:var(--acc);background:rgba(56,189,248,.10)}
         .kaira-secret-shield{padding:10px 12px;border-radius:8px;background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.45);color:#fca5a5;font-size:11px;font-weight:700;letter-spacing:.03em;margin-bottom:10px}
-        .kaira-canvas-hud{position:absolute;top:12px;left:12px;right:12px;z-index:18;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
-        .kaira-canvas-hud>*{pointer-events:auto}
-        .kaira-hud-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--bg1);border:1px solid var(--border2);color:var(--t1);font-size:10px;backdrop-filter:blur(6px)}
+        .kaira-canvas-hud{position:relative;flex-shrink:0;z-index:60;display:flex;flex-wrap:wrap;align-items:safe center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--bg1);border-bottom:1px solid var(--border);min-inline-size:0}
+        .kaira-hud-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--bg2);border:1px solid var(--border2);color:var(--t1);font-size:10px;min-inline-size:0;max-inline-size:100%}
         .kaira-unmapped-banner{padding:6px 10px;border-radius:8px;background:rgba(245,158,11,.16);border:1px solid rgba(245,158,11,.45);color:#fcd34d;font-size:11px;font-weight:600}
-        .kaira-blast-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;border-radius:8px;background:var(--bg1);border:1px solid rgba(139,92,246,.45);color:var(--t1);font-size:10px}
+        .kaira-blast-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;border-radius:8px;background:var(--bg2);border:1px solid rgba(139,92,246,.45);color:var(--t1);font-size:10px;min-inline-size:0;overflow-wrap:anywhere}
         .kaira-snippet{margin:8px 0;padding:8px 10px;border-radius:6px;background:var(--bg0);border:1px solid var(--border);font-family:'JetBrains Mono',monospace;font-size:11px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+        .light .kaira-bundle-badge,[data-theme="light"] .kaira-bundle-badge{background:rgba(5,150,105,.12);color:#047857;border-color:rgba(5,150,105,.35)}
+        .light .kaira-arch-chip,[data-theme="light"] .kaira-arch-chip{background:rgba(109,40,217,.12);color:#5b21b6;border-color:rgba(109,40,217,.30)}
+        .light .kaira-unmapped-banner,[data-theme="light"] .kaira-unmapped-banner{background:rgba(180,83,9,.12);color:#92400e;border-color:rgba(180,83,9,.35)}
+        .light .kaira-secret-shield,[data-theme="light"] .kaira-secret-shield{background:rgba(185,28,28,.12);color:#991b1b;border-color:rgba(185,28,28,.35)}
+        .top-btn:focus-visible,.kaira-finding-card:focus-visible,.kaira-ratchet-btn:focus-visible,.tool-btn:focus-visible,.viz-select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
         @media (prefers-reduced-motion: reduce){.kaira-blast-path,.kaira-finding-card{transition:none!important;animation:none!important}}
     </style>
 </head>
@@ -17965,7 +17971,7 @@ function App(){
                         React.createElement('button',{className:'top-btn mobile-icon-btn','aria-label':'Toggle theme',title:'Theme',onClick:function(){setTheme(function(t){return t==='dark'?'light':'dark';});},type:'button'},React.createElement(Icon,{name:theme==='dark'?'sun':'moon',size:'m'}))
                     )
                 ),
-                React.createElement('div',{className:'mobile-source-controls'},
+                localSourceKind!=='bundle'&&React.createElement('div',{className:'mobile-source-controls'},
                     React.createElement('div',{className:'mobile-primary-row'},
                         React.createElement('input',{className:'repo-input','aria-label':'Repository URL',placeholder:'owner/repo or GitHub URL',value:repoUrl,onChange:function(e){setRepoUrl(e.target.value);},onKeyDown:function(e){if(e.key==='Enter'&&!loading)analyze();}}),
                         React.createElement('button',{id:'mobile-analyze-btn',className:'top-btn primary mobile-analyze-btn','aria-label':'Analyze repository',title:'Analyze',onClick:analyze,disabled:loading||!repoUrl,type:'button'},
@@ -18020,7 +18026,7 @@ function App(){
                 React.createElement('div',{className:'logo-mark'},React.createElement(Icon,{name:'logo',size:'l'})),
                 React.createElement('span',{className:'logo-text'},'KAIRA AUDIT')
             ),
-            React.createElement('div',{className:'repo-input-group'},
+            localSourceKind!=='bundle'&&React.createElement('div',{className:'repo-input-group'},
                 React.createElement('input',{className:'repo-input','aria-label':'Repository URL',placeholder:'owner/repo or GitHub URL',value:repoUrl,onChange:function(e){setRepoUrl(e.target.value);},onKeyDown:function(e){if(e.key==='Enter'&&!loading)analyze();}}),
                 React.createElement('select',{className:'auth-select','aria-label':'Authentication Method',value:authMethod,onChange:function(e){setAuthMethod(e.target.value);}},
                     React.createElement('option',{value:'none'},'No Auth'),
@@ -18090,9 +18096,9 @@ function App(){
                         }):React.createElement('div',{style:{marginTop:6,color:'var(--t3)'}},'All active adapters ran cleanly.')
                     )
                 ),
-                React.createElement('button',{className:'top-btn','aria-label':'Analyze Pull Request',title:'Analyze Pull Request',onClick:function(){setShowPR(true);},disabled:!data||!!localSourceKind},React.createElement(Icon,{name:'pull-request',size:'m'}),!data&&'PR'),
+                localSourceKind!=='bundle'&&React.createElement('button',{className:'top-btn','aria-label':'Analyze Pull Request',title:'Analyze Pull Request',onClick:function(){setShowPR(true);},disabled:!data||!!localSourceKind},React.createElement(Icon,{name:'pull-request',size:'m'}),!data&&'PR'),
                 React.createElement('button',{className:'top-btn','aria-label':'Export analysis',title:'Export analysis',onClick:function(){setShowExport(true);},disabled:!data},React.createElement(Icon,{name:'export',size:'m'}),!data&&'Export'),
-                React.createElement('button',{className:'top-btn','aria-label':'Copy share link',title:'Copy share link',onClick:copyLink,disabled:!data||!!localSourceKind},React.createElement(Icon,{name:'share',size:'m'}),!data&&'Share'),
+                localSourceKind!=='bundle'&&React.createElement('button',{className:'top-btn','aria-label':'Copy share link',title:'Copy share link',onClick:copyLink,disabled:!data||!!localSourceKind},React.createElement(Icon,{name:'share',size:'m'}),!data&&'Share'),
                 React.createElement('button',{className:'top-btn','aria-label':'Toggle theme',title:theme==='dark'?'Switch to light mode':'Switch to dark mode',onClick:toggleTheme},React.createElement(Icon,{name:theme==='dark'?'sun':'moon',size:'m'}),!data&&(theme==='dark'?'Light':'Dark'))
             )
         ),
@@ -18190,6 +18196,7 @@ function App(){
                             activeFinding&&activeFinding.blastRadius&&activeFinding.blastRadius.graphMapped&&React.createElement('div',{className:'kaira-blast-path'},'SRC: '+activeFinding.path+' → H1('+activeFinding.blastRadius.directDependents+') → H2/H3('+activeFinding.blastRadius.transitiveDependents+')')
                         );
                     })(),
+                    React.createElement('div',{className:'canvas-stage'},
                     React.createElement('div',{className:'viz-selector'},
                         React.createElement('select',{className:'viz-select','aria-label':'Visualization type',value:graphConfig.vizType,onChange:function(e){var v=e.target.value;setGraphConfig(Object.assign({},graphConfig,{vizType:v}));if(v==='architecture'){setSelected(null);setBlastRadius(null);}}},
                             React.createElement('optgroup',{label:'Primary Views'},
@@ -18358,6 +18365,7 @@ function App(){
                         )
                     ),
                     tooltip&&React.createElement('div',{className:'tooltip',style:{left:tooltip.x,top:tooltip.y}},React.createElement('div',{className:'tooltip-title'},tooltip.title),React.createElement('div',{className:'tooltip-content'},tooltip.content))
+                    )
                 )
             ),
             localSourceKind==='bundle'&&kairaBundle&&selectedFindingId&&React.createElement('div',{className:'right-panel'+(isMobile&&mobilePanel==='details'?' mobile-visible':''),style:{width:isMobile?'100vw':rightPanelWidth}},
