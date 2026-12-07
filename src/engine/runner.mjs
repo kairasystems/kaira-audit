@@ -32,7 +32,6 @@ import { ConfigValidationError, loadRepoConfig } from './config.mjs';
 import { findBinaryOnPath } from './doctor.mjs';
 import { assignFingerprints } from './fingerprints.mjs';
 import { collectRepoFiles } from './fs/collect.mjs';
-import { isBinaryBuffer } from './adapters/shared.mjs';
 import { isOversized } from './graph/parsers.mjs';
 import {
   DEFAULT_BASELINE_FILE,
@@ -221,7 +220,7 @@ function readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPa
       void err;
       continue;
     }
-    if (isBinaryBuffer(buf)) continue;
+    if (buf.includes(0)) continue;
     const content = buf.toString('utf8');
     const functions = functionsByPath && functionsByPath.get(entry.path) ? functionsByPath.get(entry.path) : [];
     out.push({ path: entry.path, content, functions });
@@ -302,10 +301,12 @@ export async function runAudit(options = {}) {
       repoRoot,
       baseRef: options.baseRef,
     });
+    const fgRequiredFail = Boolean(fgRes.failed && required.has('floor-guard'));
+    if (fgRequiredFail) executionError = true;
     rawRuns.push({
       adapterId: 'floor-guard',
       toolName: 'kaira-audit/floor-guard',
-      executionSuccessful: true,
+      executionSuccessful: !fgRequiredFail,
       notifications: fgRes.notifications || [],
       findings: fgRes.findings || [],
     });
@@ -450,6 +451,7 @@ export async function runAudit(options = {}) {
     const llmRes = await runSecondOpinionAdapter({
       repoRoot,
       files: graphFiles,
+      excludePatterns,
       baseRef: options.baseRef || null,
       graphSummary: {
         totalFiles: graph?.files?.length || 0,

@@ -58,6 +58,7 @@ export const floorGuardAdapter = {
       if (!mergeBase) {
         return {
           findings: [],
+          failed: true,
           notifications: [
             { level: 'warning', message: `floor-guard skipped: could not resolve --base ${context.baseRef}` },
           ],

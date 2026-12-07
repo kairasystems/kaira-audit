@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
+import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
 import { buildScrubbedEnv, runHardenedGit } from '../process-utils.mjs';
 import { isBinaryBuffer } from './shared.mjs';
@@ -139,6 +141,7 @@ export function assembleScrubbedContextPacket({
   topK = DEFAULT_TOP_K,
   files = [],
   diffFiles = [],
+  excludePatterns = [],
   explicitDiffScope = false,
   graphSummary = null,
 } = {}) {
@@ -146,6 +149,17 @@ export function assembleScrubbedContextPacket({
   const diffSet = new Set((diffFiles || []).map((f) => String(f).replace(/\\/g, '/')));
   const scopeMode = explicitDiffScope || diffSet.size > 0 ? 'diff' : 'top-k';
   const effectiveTopK = Math.max(1, Number(topK) || DEFAULT_TOP_K);
+  const compiledExcludes = [];
+  for (const item of Array.isArray(excludePatterns) ? excludePatterns : []) {
+    if (typeof item === 'string') compiledExcludes.push(...compileExcludePatterns([item]));
+    else if (item && typeof item === 'object') compiledExcludes.push(item);
+  }
+  const isExcludedPath = (normPath) => {
+    const segs = normPath.split('/');
+    if (segs.some((s) => DEFAULT_IGNORES.has(s.toLowerCase()) || s.startsWith('.git'))) return true;
+    const base = segs[segs.length - 1] || '';
+    return matchesExcludePattern(compiledExcludes, normPath, base);
+  };
 
   const headerObj = {
     preset: String(preset || 'diff'),
@@ -161,7 +175,7 @@ export function assembleScrubbedContextPacket({
   if (scopeMode === 'diff') {
     const known = new Set(fileList.map((f) => (f && typeof f.path === 'string' ? f.path.replace(/\\/g, '/') : '')));
     for (const dp of diffSet) {
-      if (!known.has(dp) && !isPreSendDeniedPath(dp)) {
+      if (!known.has(dp) && !isPreSendDeniedPath(dp) && !isExcludedPath(dp)) {
         fileList.push({ path: dp, blastScore: 0 });
       }
     }
@@ -171,6 +185,7 @@ export function assembleScrubbedContextPacket({
     .filter((f) => {
       if (!f || typeof f.path !== 'string' || isPreSendDeniedPath(f.path)) return false;
       const norm = f.path.replace(/\\/g, '/');
+      if (isExcludedPath(norm)) return false;
       if (scopeMode === 'diff') return diffSet.has(norm);
       return !isTestFile(norm);
     })
@@ -371,6 +386,7 @@ export async function runSecondOpinionAdapter({
   repoRoot,
   files = [],
   diffFiles = null,
+  excludePatterns = [],
   baseRef = null,
   graphSummary = null,
   preset = 'diff',
@@ -423,6 +439,7 @@ export async function runSecondOpinionAdapter({
     topK,
     files,
     diffFiles: resolvedDiffFiles,
+    excludePatterns,
     explicitDiffScope,
     graphSummary,
   });

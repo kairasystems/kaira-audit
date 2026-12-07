@@ -774,16 +774,23 @@ test('review-round2: floor-guard warns on invalid explicit --base, CLI honors .k
       'utf8'
     );
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'src', 'a.mjs'), 'export const a = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'src', 'a.mjs'), 'export function run(x) { return new Function(x)(); }\n', 'utf8');
 
     const res = spawnSync(
       process.execPath,
       ['cli/kaira-audit.mjs', 'scan', dir, '--llm-dry-run', '--out', outDir],
       { cwd: process.cwd(), encoding: 'utf8' }
     );
-    assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
+    assert.equal(res.status, 0, `expected exit 0 under config failOn=none, got ${res.status}: ${res.stderr}`);
     const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
     assert.equal(manifest.profile, 'llm', 'CLI must not shadow .kaira-audit.json profile');
+
+    const resStrict = spawnSync(
+      process.execPath,
+      ['cli/kaira-audit.mjs', 'scan', dir, '--llm-dry-run', '--fail-on', 'warning', '--out', outDir],
+      { cwd: process.cwd(), encoding: 'utf8' }
+    );
+    assert.equal(resStrict.status, 1, 'explicit --fail-on warning must override config failOn=none');
 
     // Empty eligible top-k scope skips with note
     const emptyDir = makeTempDir('kaira-empty-llm-');
