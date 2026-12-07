@@ -38,6 +38,7 @@ jobs:
             tests/cli-kaira-audit.test.mjs \
             tests/codeflow-golden.test.mjs \
             tests/duplicate-function-resolution.test.mjs \
+            tests/engine-graph-ast.test.mjs \
             tests/exclude-patterns.test.mjs \
             tests/large-repo-performance.test.mjs \
             tests/layer-violation-direction.test.mjs \
