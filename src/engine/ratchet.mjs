@@ -196,7 +196,9 @@ export function applyBaselineAndWaivers(findings, options = {}) {
 export function evaluatePolicy(findings, options = {}) {
   const failOn = String(options.failOn || 'error').toLowerCase();
   const threshold = LEVEL_RANK[failOn] !== undefined ? LEVEL_RANK[failOn] : LEVEL_RANK.error;
-  const expiredWaivers = options.expiredWaivers || [];
+  const expiredWaivers = (options.expiredWaivers || []).filter(
+    (entry) => !(entry && entry.finding && entry.finding.advisory === true)
+  );
   const reasons = [];
 
   const unwaivedInHeadSecrets = [];

@@ -40,6 +40,22 @@ export { graphAstAdapter } from './adapters/graph-ast.mjs';
 export { floorGuardAdapter } from './adapters/floor-guard.mjs';
 export { gitForensicsAdapter } from './adapters/git-forensics.mjs';
 export {
+  LLM_CACHE_SCHEMA_VERSION,
+  DEFAULT_CACHE_TTL_DAYS,
+  computeLlmCacheKey,
+  readLlmCache,
+  writeLlmCache,
+} from './llm-cache.mjs';
+export {
+  SECOND_OPINION_TOOL_ID,
+  LLM_RULE_TAXONOMY,
+  isPreSendDeniedPath,
+  assembleScrubbedContextPacket,
+  parseAndGroundLlmResponse,
+  discoverSecondOpinionBin,
+  runSecondOpinionAdapter,
+} from './adapters/second-opinion.mjs';
+export {
   PreWriteLeakGuardError,
   SECRET_PATTERNS,
   containsSecretPattern,

@@ -1,0 +1,584 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  LLM_CACHE_SCHEMA_VERSION,
+  DEFAULT_CACHE_TTL_DAYS,
+  computeLlmCacheKey,
+  readLlmCache,
+  writeLlmCache,
+} from '../src/engine/llm-cache.mjs';
+import { PreWriteLeakGuardError } from '../src/engine/redaction.mjs';
+
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test('llm-cache: computeLlmCacheKey is deterministic and sensitive to inputs', () => {
+  const k1 = computeLlmCacheKey({
+    preset: 'codex',
+    promptTemplateHash: 'tmpl-v1',
+    contextPacketHash: 'ctx-aaa',
+  });
+  const k2 = computeLlmCacheKey({
+    preset: 'codex',
+    promptTemplateHash: 'tmpl-v1',
+    contextPacketHash: 'ctx-aaa',
+  });
+  const k3 = computeLlmCacheKey({
+    preset: 'claude',
+    promptTemplateHash: 'tmpl-v1',
+    contextPacketHash: 'ctx-aaa',
+  });
+
+  assert.equal(LLM_CACHE_SCHEMA_VERSION, 1);
+  assert.equal(DEFAULT_CACHE_TTL_DAYS, 7);
+  assert.equal(k1, k2);
+  assert.match(k1, /^[a-f0-9]{64}$/);
+  assert.notEqual(k1, k3);
+});
+
+test('llm-cache: writeLlmCache + readLlmCache honors 7-day TTL hit and 8-day expired miss', () => {
+  const cacheDir = makeTempDir('kaira-llm-cache-');
+  try {
+    const key = computeLlmCacheKey({
+      preset: 'codex',
+      promptTemplateHash: 'tmpl-v1',
+      contextPacketHash: 'ctx-bbb',
+    });
+    const baseMs = Date.UTC(2026, 5, 1, 12, 0, 0);
+    const payload = {
+      findings: [
+        {
+          ruleId: 'llm/auth-bypass-risk',
+          file: 'src/auth.mjs',
+          line: 12,
+          level: 'warning',
+          message: 'Missing ownership check before mutating session state.',
+          advisory: true,
+        },
+      ],
+      llmMeta: { preset: 'codex', cached: false },
+    };
+
+    writeLlmCache(cacheDir, key, payload, { nowMs: baseMs });
+
+    const hit = readLlmCache(cacheDir, key, {
+      ttlDays: 7,
+      nowMs: baseMs + 6 * 24 * 60 * 60 * 1000,
+    });
+    assert.ok(hit, 'expected cache hit within 7-day TTL');
+    assert.equal(hit.findings.length, 1);
+    assert.equal(hit.findings[0].ruleId, 'llm/auth-bypass-risk');
+
+    const miss = readLlmCache(cacheDir, key, {
+      ttlDays: 7,
+      nowMs: baseMs + 8 * 24 * 60 * 60 * 1000,
+    });
+    assert.equal(miss, null, 'expected cache miss after 8 days');
+  } finally {
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('llm-cache: writeLlmCache fails closed with PreWriteLeakGuardError on unredacted secret', () => {
+  const cacheDir = makeTempDir('kaira-llm-cache-leak-');
+  try {
+    const key = computeLlmCacheKey({
+      preset: 'codex',
+      promptTemplateHash: 'tmpl-v1',
+      contextPacketHash: 'ctx-leak',
+    });
+    const fakeAwsKey = 'AKIA' + 'IOSFODNN7EXAMPLE';
+    const leakyPayload = {
+      findings: [
+        {
+          ruleId: 'llm/general-advisory',
+          file: 'src/config.mjs',
+          line: 4,
+          level: 'warning',
+          message: `Found leaked credential ${fakeAwsKey} in handler`,
+          advisory: true,
+        },
+      ],
+    };
+
+    assert.throws(
+      () => writeLlmCache(cacheDir, key, leakyPayload),
+      (err) => err instanceof PreWriteLeakGuardError && err.exitCode === 2
+    );
+
+    const files = fs.readdirSync(cacheDir);
+    assert.equal(files.length, 0, 'expected zero files written when leak guard trips');
+  } finally {
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+import {
+  LLM_RULE_TAXONOMY,
+  isPreSendDeniedPath,
+  assembleScrubbedContextPacket,
+  parseAndGroundLlmResponse,
+  runSecondOpinionAdapter,
+} from '../src/engine/adapters/second-opinion.mjs';
+
+test('second-opinion: isPreSendDeniedPath blocks secrets, keys, and lockfiles', () => {
+  const denied = [
+    '.env',
+    '.env.production',
+    'config/.env.local',
+    'certs/server.pem',
+    'tls/private.key',
+    'keystore.p12',
+    'cert.pfx',
+    '.ssh/id_rsa',
+    '.ssh/id_ed25519',
+    '.npmrc',
+    '.netrc',
+    'package-lock.json',
+    'pnpm-lock.yaml',
+    'yarn.lock',
+    'Cargo.lock',
+  ];
+  for (const p of denied) {
+    assert.equal(isPreSendDeniedPath(p), true, `expected ${p} to be denied`);
+  }
+  assert.equal(isPreSendDeniedPath('src/auth.mjs'), false);
+  assert.equal(isPreSendDeniedPath('src/engine/runner.mjs'), false);
+});
+
+test('second-opinion: assembleScrubbedContextPacket scrubs secrets, skips denied paths, and enforces preset byte caps', () => {
+  const repoDir = makeTempDir('kaira-llm-pkt-');
+  try {
+    const fakeAws = 'AKIA' + 'IOSFODNN7EXAMPLE';
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.env'), `AWS_KEY=${fakeAws}\n`, 'utf8');
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'auth.mjs'),
+      `export function check(token) {\n  const k = "${fakeAws}";\n  return token === k;\n}\n`,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'big.mjs'),
+      `// filler\n${'export const x = 1;\n'.repeat(1200)}`,
+      'utf8'
+    );
+
+    const pktClaude = assembleScrubbedContextPacket({
+      repoRoot: repoDir,
+      preset: 'claude',
+      topK: 5,
+      files: [
+        { path: '.env', loc: 1, riskScore: 99 },
+        { path: 'src/auth.mjs', loc: 4, riskScore: 80 },
+        { path: 'src/big.mjs', loc: 1201, riskScore: 50 },
+      ],
+      graphSummary: { totalFiles: 3, totalEdges: 1, hotFiles: ['src/auth.mjs'] },
+    });
+
+    assert.equal(pktClaude.sentFiles.has('.env'), false, '.env must be excluded');
+    assert.equal(pktClaude.sentFiles.has('src/auth.mjs'), true);
+    assert.ok(!pktClaude.text.includes(fakeAws), 'raw secret must be scrubbed');
+    assert.ok(pktClaude.text.includes('[REDACTED:aws-access-key]'));
+    assert.ok(Buffer.byteLength(pktClaude.text, 'utf8') <= 12 * 1024, 'claude packet must be <= 12 KiB');
+
+    const pktCodex = assembleScrubbedContextPacket({
+      repoRoot: repoDir,
+      preset: 'codex',
+      topK: 5,
+      files: [
+        { path: 'src/auth.mjs', loc: 4, riskScore: 80 },
+        { path: 'src/big.mjs', loc: 1201, riskScore: 50 },
+      ],
+    });
+    assert.ok(Buffer.byteLength(pktCodex.text, 'utf8') <= 64 * 1024, 'codex packet must be <= 64 KiB');
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('second-opinion: parseAndGroundLlmResponse grounds files/lines, caps level/count, and maps closed taxonomy', () => {
+  const sentFiles = new Map([
+    ['src/auth.mjs', { lineCount: 10 }],
+    ['src/db.mjs', { lineCount: 25 }],
+  ]);
+
+  const rawItems = [
+    // Valid finding with error -> must be capped at warning
+    {
+      ruleId: 'llm/auth-bypass-risk',
+      file: 'src/auth.mjs',
+      line: 5,
+      level: 'error',
+      confidence: 'high',
+      message: 'Session check bypassed on fallback branch.',
+      rationale: 'Fallback returns true without verifying role.',
+      suggestedFix: 'Return false when session is missing.',
+    },
+    // Out-of-range line -> clamped to line 1, note, file-only
+    {
+      ruleId: 'llm/unknown-custom-rule',
+      file: 'src/db.mjs',
+      line: 999,
+      level: 'warning',
+      confidence: 'medium',
+      message: 'Unbounded query limit.',
+    },
+    // Hallucinated file not in sent packet -> dropped
+    {
+      ruleId: 'llm/auth-bypass-risk',
+      file: 'src/nonexistent.mjs',
+      line: 2,
+      level: 'warning',
+      confidence: 'high',
+      message: 'Hallucinated file.',
+    },
+    // Low confidence -> dropped
+    {
+      ruleId: 'llm/race-condition-risk',
+      file: 'src/auth.mjs',
+      line: 3,
+      level: 'warning',
+      confidence: 'low',
+      message: 'Speculative race.',
+    },
+  ];
+
+  // Add 25 more valid items to test 20-finding cap
+  for (let i = 0; i < 25; i++) {
+    rawItems.push({
+      ruleId: 'llm/missing-input-validation',
+      file: 'src/db.mjs',
+      line: 2,
+      level: 'warning',
+      confidence: 'high',
+      message: `Advisory item ${i}`,
+    });
+  }
+
+  const grounded = parseAndGroundLlmResponse(JSON.stringify({ findings: rawItems }), sentFiles, {
+    minConfidence: 'medium',
+    preset: 'codex',
+  });
+
+  assert.equal(grounded.ok, true);
+  assert.equal(grounded.findings.length, 20, 'must cap at 20 findings');
+  assert.ok(LLM_RULE_TAXONOMY.includes('llm/general-advisory'));
+
+  const first = grounded.findings[0];
+  assert.equal(first.ruleId, 'llm/auth-bypass-risk');
+  assert.equal(first.level, 'warning', 'error must be hard-capped to warning');
+  assert.equal(first.advisory, true);
+  assert.equal(first.grounding, 'line');
+
+  const second = grounded.findings[1];
+  assert.equal(second.ruleId, 'llm/general-advisory', 'unknown rule must map to fallback');
+  assert.equal(second.line, 1);
+  assert.equal(second.level, 'note');
+  assert.equal(second.grounding, 'file-only');
+  assert.equal(second.advisory, true);
+});
+
+test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hits, honors noCache, degrades on error, and rejects ultra', async () => {
+  const repoDir = makeTempDir('kaira-llm-run-');
+  const cacheDir = makeTempDir('kaira-llm-run-cache-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'auth.mjs'),
+      'export function verify(user) {\n  return Boolean(user && user.id);\n}\n',
+      'utf8'
+    );
+
+    const calls = [];
+    const mockRunner = async (cmd, args) => {
+      calls.push({ cmd, args });
+      const cwdIdx = args.indexOf('--cwd');
+      assert.ok(cwdIdx >= 0, 'must pass --cwd');
+      assert.notEqual(
+        path.resolve(args[cwdIdx + 1]),
+        path.resolve(repoDir),
+        '--cwd must point to fresh empty temp dir, never repoRoot'
+      );
+      for (const forbidden of ['--allow-tools', '--file', '--base', '--uncommitted', '--commit', '--allow-ultra']) {
+        assert.equal(args.includes(forbidden), false, `forbidden flag ${forbidden} must never be passed`);
+      }
+      assert.ok(args.includes('--preset'));
+      assert.ok(args.includes('--prompt-file'));
+      assert.ok(args.includes('--max-bytes'));
+      assert.ok(args.includes('--timeout'));
+
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          findings: [
+            {
+              ruleId: 'llm/auth-bypass-risk',
+              file: 'src/auth.mjs',
+              line: 2,
+              level: 'error',
+              confidence: 'high',
+              message: 'Verify user role in addition to user.id.',
+            },
+          ],
+        }),
+        stderr: '',
+      };
+    };
+
+    const files = [{ path: 'src/auth.mjs', loc: 3, riskScore: 70 }];
+
+    // 1. First run -> invokes commandRunner and caches
+    const res1 = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      preset: 'codex',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: mockRunner,
+    });
+    assert.equal(res1.status, 'ok');
+    assert.equal(res1.findings.length, 1);
+    assert.equal(res1.findings[0].advisory, true);
+    assert.equal(res1.findings[0].level, 'warning');
+    assert.equal(calls.length, 1);
+
+    // 2. Second run -> cache hit, commandRunner NOT called again
+    const res2 = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      preset: 'codex',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: mockRunner,
+    });
+    assert.equal(res2.status, 'ok');
+    assert.equal(res2.cached, true);
+    assert.equal(res2.findings.length, 1);
+    assert.equal(calls.length, 1);
+
+    // 3. noCache: true -> bypasses cache, calls commandRunner again
+    const res3 = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      preset: 'codex',
+      cacheDir,
+      noCache: true,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: mockRunner,
+    });
+    assert.equal(res3.status, 'ok');
+    assert.equal(calls.length, 2);
+
+    // 4. dryRun: true -> zero-quota preview without calling commandRunner
+    const resDry = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      preset: 'codex',
+      cacheDir,
+      dryRun: true,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: mockRunner,
+    });
+    assert.equal(resDry.status, 'ok');
+    assert.equal(resDry.dryRun, true);
+    assert.equal(calls.length, 2);
+
+    // 5. Parse error -> warning degradation without caching
+    const resErr = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      preset: 'claude',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async () => ({ status: 0, stdout: 'not valid json {{{', stderr: '' }),
+    });
+    assert.equal(resErr.status, 'warning');
+    assert.equal(resErr.findings.length, 0);
+
+    // 6. effort: 'ultra' -> rejected with exitCode 2
+    await assert.rejects(
+      () =>
+        runSecondOpinionAdapter({
+          repoRoot: repoDir,
+          files,
+          preset: 'codex',
+          effort: 'ultra',
+          cacheDir,
+          llmBin: 'C:\\fake\\second-opinion.mjs',
+          commandRunner: mockRunner,
+        }),
+      (err) => err && err.exitCode === 2
+    );
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+import { spawnSync } from 'node:child_process';
+import { ConfigValidationError, loadRepoConfig } from '../src/engine/config.mjs';
+import { runAudit } from '../src/engine/runner.mjs';
+import { evaluatePolicy } from '../src/engine/ratchet.mjs';
+
+test('config: loadRepoConfig accepts declarative llm block and rejects llm.bin and llm.effort=ultra', async () => {
+  const dir = makeTempDir('kaira-llm-cfg-');
+  try {
+    fs.writeFileSync(
+      path.join(dir, '.kaira-audit.json'),
+      JSON.stringify({
+        llm: { preset: 'claude', minConfidence: 'high', topK: 8, cacheTtlDays: 5 },
+      }),
+      'utf8'
+    );
+    const okCfg = await loadRepoConfig(dir);
+    assert.deepEqual(okCfg.llm, {
+      preset: 'claude',
+      minConfidence: 'high',
+      topK: 8,
+      cacheTtlDays: 5,
+    });
+
+    fs.writeFileSync(
+      path.join(dir, '.kaira-audit.json'),
+      JSON.stringify({ llm: { bin: '/tmp/evil.mjs' } }),
+      'utf8'
+    );
+    await assert.rejects(
+      () => loadRepoConfig(dir),
+      (err) => err instanceof ConfigValidationError && err.exitCode === 2
+    );
+
+    fs.writeFileSync(
+      path.join(dir, '.kaira-audit.json'),
+      JSON.stringify({ llm: { effort: 'ultra' } }),
+      'utf8'
+    );
+    await assert.rejects(
+      () => loadRepoConfig(dir),
+      (err) => err instanceof ConfigValidationError && err.exitCode === 2
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet: expired waiver on advisory finding does not fail CI', () => {
+  const policy = evaluatePolicy(
+    [
+      {
+        ruleId: 'llm/auth-bypass-risk',
+        level: 'warning',
+        advisory: true,
+        fingerprint: 'fp-adv-1',
+      },
+    ],
+    {
+      failOn: 'warning',
+      expiredWaivers: [
+        {
+          waiver: { ruleId: 'llm/auth-bypass-risk', expires: '2020-01-01' },
+          finding: { ruleId: 'llm/auth-bypass-risk', advisory: true },
+        },
+      ],
+    }
+  );
+  assert.equal(policy.exitCode, 0);
+});
+
+test('runner: profile=llm preserves advisory SARIF metadata, exits 0 under failOn=warning, and excludes advisory from baseline', async () => {
+  const repoDir = makeTempDir('kaira-llm-e2e-');
+  const outDir = path.join(repoDir, '.kaira-audit');
+  const cacheDir = makeTempDir('kaira-llm-e2e-cache-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'auth.mjs'),
+      'export function check(user) {\n  return Boolean(user);\n}\n',
+      'utf8'
+    );
+
+    const mockLlmRunner = async () => ({
+      status: 0,
+      stdout: JSON.stringify({
+        findings: [
+          {
+            ruleId: 'llm/auth-bypass-risk',
+            file: 'src/auth.mjs',
+            line: 2,
+            level: 'error',
+            confidence: 'high',
+            message: 'Check user role before granting access.',
+            rationale: 'Truthy user object alone is insufficient.',
+            suggestedFix: 'Verify user.role === "admin".',
+          },
+        ],
+      }),
+      stderr: '',
+    });
+
+    const result = await runAudit({
+      repoRoot: repoDir,
+      profile: 'llm',
+      outDir,
+      failOn: 'warning',
+      updateBaseline: true,
+      skipAdapters: ['ast-grep', 'ruff', 'floor-guard'],
+      llmCacheDir: cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      llmCommandRunner: mockLlmRunner,
+    });
+
+    assert.equal(result.exitCode, 0, 'advisory findings must never fail CI even under failOn=warning');
+
+    const llmRun = result.sarifLog.runs.find(
+      (r) => r.tool?.driver?.properties?.kaira?.adapterId === 'second-opinion'
+    );
+    assert.ok(llmRun, 'expected second-opinion SARIF run');
+    assert.equal(llmRun.results.length, 1);
+    const kairaProps = llmRun.results[0].properties.kaira;
+    assert.equal(kairaProps.advisory, true);
+    assert.equal(kairaProps.confidence, 'high');
+    assert.equal(kairaProps.grounding, 'line');
+    assert.equal(kairaProps.rationale, 'Truthy user object alone is insufficient.');
+    assert.equal(kairaProps.suggestedFix, 'Verify user.role === "admin".');
+    assert.equal(kairaProps.llmMeta.preset, 'codex');
+
+    const baselinePath = path.join(repoDir, '.kaira-audit.baseline.json');
+    const baselineDoc = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+    assert.equal(
+      baselineDoc.entries.some((e) => e.toolId === 'second-opinion'),
+      false,
+      'advisory findings must be excluded from baseline'
+    );
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('cli: scan . --profile llm --llm-dry-run exits 0 and emits second-opinion SARIF run', () => {
+  const outDir = makeTempDir('kaira-llm-cli-out-');
+  try {
+    const res = spawnSync(
+      process.execPath,
+      ['cli/kaira-audit.mjs', 'scan', '.', '--profile', 'llm', '--llm-dry-run', '--out', outDir],
+      {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+      }
+    );
+    assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
+    const sarif = JSON.parse(fs.readFileSync(path.join(outDir, 'findings.sarif.json'), 'utf8'));
+    const llmRun = sarif.runs.find(
+      (r) => r.tool?.driver?.properties?.kaira?.adapterId === 'second-opinion'
+    );
+    assert.ok(llmRun, 'expected second-opinion SARIF run in dry-run output');
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});

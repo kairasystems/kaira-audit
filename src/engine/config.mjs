@@ -46,6 +46,7 @@ export async function loadRepoConfig(repoRoot, options = {}) {
       with: [],
       adapters: {},
       forensics: {},
+      llm: {},
     };
   }
 
@@ -121,6 +122,42 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     }
   }
 
+  const llm = {};
+  if (parsed.llm !== undefined) {
+    if (!parsed.llm || typeof parsed.llm !== 'object' || Array.isArray(parsed.llm)) {
+      throw new ConfigValidationError(`Invalid "llm" in ${filePath}: expected object`);
+    }
+    const llmForbidden = new Set([...FORBIDDEN_KEYS, 'bin', 'binary', 'path']);
+    for (const k of Object.keys(parsed.llm)) {
+      if (llmForbidden.has(k.toLowerCase())) {
+        throw new ConfigValidationError(`Forbidden key "${k}" in llm config: binary paths must come from host CLI/env`);
+      }
+    }
+    if (parsed.llm.effort !== undefined && String(parsed.llm.effort).toLowerCase() === 'ultra') {
+      throw new ConfigValidationError(`Forbidden llm.effort "ultra" in ${filePath}`);
+    }
+    if (parsed.llm.preset !== undefined) {
+      if (!['codex', 'claude'].includes(String(parsed.llm.preset))) {
+        throw new ConfigValidationError(`Invalid llm.preset "${parsed.llm.preset}" in ${filePath}`);
+      }
+      llm.preset = parsed.llm.preset;
+    }
+    if (parsed.llm.minConfidence !== undefined) {
+      if (!['low', 'medium', 'high'].includes(String(parsed.llm.minConfidence))) {
+        throw new ConfigValidationError(`Invalid llm.minConfidence "${parsed.llm.minConfidence}" in ${filePath}`);
+      }
+      llm.minConfidence = parsed.llm.minConfidence;
+    }
+    for (const nk of ['topK', 'cacheTtlDays']) {
+      if (parsed.llm[nk] !== undefined) {
+        if (!Number.isInteger(parsed.llm[nk]) || parsed.llm[nk] <= 0) {
+          throw new ConfigValidationError(`Invalid llm.${nk} in ${filePath}`);
+        }
+        llm[nk] = parsed.llm[nk];
+      }
+    }
+  }
+
   return {
     exists: true,
     path: filePath,
@@ -133,5 +170,6 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     with: asStringArray(parsed.with, 'with'),
     adapters,
     forensics,
+    llm,
   };
 }

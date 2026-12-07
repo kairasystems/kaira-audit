@@ -34,6 +34,7 @@ jobs:
         run: |
           node --test \
             tests/adapter-git-forensics.test.mjs \
+            tests/adapter-second-opinion.test.mjs \
             tests/adapters-external.test.mjs \
             tests/advertised-extensions.test.mjs \
             tests/cli-kaira-audit.test.mjs \

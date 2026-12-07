@@ -10,6 +10,7 @@ import { graphAstAdapter } from './adapters/graph-ast.mjs';
 import { mypyAdapter } from './adapters/mypy.mjs';
 import { osvScannerAdapter } from './adapters/osv-scanner.mjs';
 import { ruffAdapter } from './adapters/ruff.mjs';
+import { runSecondOpinionAdapter } from './adapters/second-opinion.mjs';
 import { semgrepAdapter } from './adapters/semgrep.mjs';
 import { writeAuditBundle } from './bundle.mjs';
 import { ConfigValidationError, loadRepoConfig } from './config.mjs';
@@ -47,6 +48,7 @@ const ALL_KNOWN_ADAPTER_IDS = new Set([
   'secrets',
   'floor-guard',
   'git-forensics',
+  'second-opinion',
   ...EXTERNAL_BY_ID.keys(),
 ]);
 
@@ -54,7 +56,7 @@ const PROFILE_DEFAULTS = {
   fast: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff'],
   deep: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'mypy', 'clippy', 'osv-scanner', 'semgrep'],
   forensics: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'git-forensics'],
-  llm: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff'],
+  llm: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'second-opinion'],
 };
 
 const SAFE_ENV_KEYS = new Set([
@@ -427,6 +429,44 @@ export async function runAudit(options = {}) {
       executionSuccessful: true,
       notifications: [],
       findings: normalized,
+    });
+  }
+
+  if (selectedSet.has('second-opinion')) {
+    const llmCfg = repoConfig.llm || {};
+    const graphFiles = (graph?.files || []).map((f) => ({
+      path: f.path,
+      loc: f.loc || 0,
+      riskScore: f.riskScore || (blastByFile && blastByFile[f.path]?.dependentsCount) || 0,
+    }));
+    const llmRes = await runSecondOpinionAdapter({
+      repoRoot,
+      files: graphFiles,
+      graphSummary: {
+        totalFiles: graph?.files?.length || 0,
+        totalEdges: graph?.edges?.length || 0,
+      },
+      preset: options.llmPreset || llmCfg.preset || 'codex',
+      minConfidence: options.llmMinConfidence || llmCfg.minConfidence || 'medium',
+      topK: options.llmTopK || llmCfg.topK || 10,
+      cacheDir: options.llmCacheDir || null,
+      cacheTtlDays: llmCfg.cacheTtlDays,
+      noCache: Boolean(options.noCache),
+      dryRun: Boolean(options.llmDryRun),
+      llmBin: options.llmBin || null,
+      ...(options.llmCommandRunner ? { commandRunner: options.llmCommandRunner } : {}),
+    });
+    rawRuns.push({
+      adapterId: 'second-opinion',
+      toolName: 'kaira-audit/second-opinion',
+      executionSuccessful: llmRes.status !== 'error',
+      notifications: (llmRes.warnings || []).map((w) => ({ level: 'warning', message: w })),
+      findings: (llmRes.findings || []).map((f) => ({
+        ...f,
+        path: f.file || f.path || '',
+        adapterId: 'second-opinion',
+        advisory: true,
+      })),
     });
   }
 

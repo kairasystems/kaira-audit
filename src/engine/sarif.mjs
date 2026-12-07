@@ -67,6 +67,11 @@ function buildResult(finding) {
         priorityTier: scoring.priorityTier,
         blastRadius: scoring.blastRadius,
         exposureCues: scoring.exposureCues,
+        ...(finding.confidence !== undefined ? { confidence: finding.confidence } : {}),
+        ...(finding.grounding !== undefined ? { grounding: finding.grounding } : {}),
+        ...(finding.rationale !== undefined ? { rationale: finding.rationale } : {}),
+        ...(finding.suggestedFix !== undefined ? { suggestedFix: finding.suggestedFix } : {}),
+        ...(finding.llmMeta !== undefined ? { llmMeta: finding.llmMeta } : {}),
       },
     },
   };

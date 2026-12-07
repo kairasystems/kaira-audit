@@ -48,6 +48,12 @@ export function formatHelp(command = null) {
       '  --skip <adapter>                     Skip adapter (repeatable)',
       '  --archetype <list>                   Comma-separated repo archetype override',
       '  --base <ref>                         Git base ref for floor-guard diff',
+      '  --max-commits <n>                    Cap git-forensics commit traversal',
+      '  --all-refs                           Scan all git refs in git-forensics',
+      '  --llm-bin <path>                     Trusted host path to second-opinion.mjs',
+      '  --cache-dir <dir>                    Override LLM advisory cache directory',
+      '  --no-cache                           Bypass LLM advisory cache',
+      '  --llm-dry-run                        Build scrubbed LLM packet without invoking model',
       '  --json                               Emit machine-readable JSON summary',
     ].join('\n');
   }
@@ -99,6 +105,10 @@ function parseScanArgs(rest) {
     baseRef: null,
     maxCommits: undefined,
     allRefs: false,
+    llmBin: null,
+    cacheDir: null,
+    noCache: false,
+    llmDryRun: false,
     json: false,
   };
   let positionalSeen = false;
@@ -122,6 +132,10 @@ function parseScanArgs(rest) {
       if (!Number.isInteger(n) || n < 0) return { kind: 'error', message: `Invalid --max-commits: ${rest[i]}` };
       opts.maxCommits = n;
     } else if (tok === '--all-refs') opts.allRefs = true;
+    else if (tok === '--llm-bin' && rest[i + 1]) opts.llmBin = rest[++i];
+    else if (tok === '--cache-dir' && rest[i + 1]) opts.cacheDir = rest[++i];
+    else if (tok === '--no-cache') opts.noCache = true;
+    else if (tok === '--llm-dry-run') opts.llmDryRun = true;
     else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
     else if (!positionalSeen) {
       opts.targetDir = tok;
@@ -311,6 +325,10 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         baseRef: parsed.baseRef || undefined,
         maxCommits: parsed.maxCommits,
         allRefs: parsed.allRefs,
+        llmBin: parsed.llmBin || undefined,
+        llmCacheDir: parsed.cacheDir || undefined,
+        noCache: parsed.noCache,
+        llmDryRun: parsed.llmDryRun,
         toolVersion: CLI_VERSION,
       });
       if (parsed.json) {

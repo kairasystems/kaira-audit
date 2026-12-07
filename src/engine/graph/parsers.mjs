@@ -21,9 +21,10 @@ function getBabel() {
 const CODE_EXTENSIONS = new Set([
   '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts',
   '.py', '.pyw', '.go', '.rs', '.java', '.kt', '.kts', '.scala',
-  '.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.cs',
+  '.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.hxx', '.cs',
   '.rb', '.php', '.swift', '.lua', '.sh', '.bash', '.ex', '.exs',
-  '.bas', '.cls', '.frm', '.vba', '.pas', '.pp', '.lpr', '.groovy',
+  '.bas', '.cls', '.frm', '.vba', '.pas', '.pp', '.lpr', '.groovy', '.gvy',
+  '.sc', '.hrl', '.lhs', '.fsi', '.mli', '.cljs', '.cljc', '.psd1',
 ]);
 
 const INCLUDED_NON_CODE = new Set(['.json', '.yml', '.yaml', '.toml', '.md', '.markdown', '.html', '.htm']);
