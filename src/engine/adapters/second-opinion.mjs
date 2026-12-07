@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+import { isTestFile } from '../graph/parsers.mjs';
+import { buildScrubbedEnv, runHardenedGit } from '../process-utils.mjs';
 import {
   assertSecretSafePayload,
   scrubString,
@@ -22,21 +24,34 @@ const MAX_HEADER_BYTES = 4 * 1024;
 const CODEX_MAX_BYTES = 64 * 1024;
 const CLAUDE_MAX_BYTES = 12 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_TOP_K = 8;
+
+const LLM_PROVIDER_ENV_KEYS = new Set([
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+  'KAIRA_SECOND_OPINION_BIN',
+]);
 
 export const LLM_RULE_TAXONOMY = Object.freeze([
-  'llm/auth-bypass-risk',
-  'llm/injection-risk',
-  'llm/missing-input-validation',
-  'llm/race-condition-risk',
-  'llm/resource-exhaustion',
-  'llm/data-exposure-risk',
-  'llm/error-handling-flaw',
-  'llm/state-invariant-violation',
+  'llm/logic-bug',
+  'llm/authz-gap',
+  'llm/injection-or-boundary',
+  'llm/race-or-state',
+  'llm/resource-or-error',
+  'llm/contract-violation',
+  'llm/coupling-or-complexity',
   'llm/general-advisory',
 ]);
 
 const TAXONOMY_SET = new Set(LLM_RULE_TAXONOMY);
 const CONFIDENCE_RANK = Object.freeze({ low: 1, medium: 2, high: 3 });
+
+const CLAUDE_PRESETS = new Set(['claude', 'claude-fast', 'claude-deep', 'claude-opus']);
 
 const DENIED_BASENAMES = new Set([
   '.env',
@@ -56,7 +71,7 @@ const DENIED_EXTS = new Set(['.pem', '.key', '.p12', '.pfx']);
 
 const PROMPT_TEMPLATE_V1 = [
   'You are a read-only security and architecture reviewer.',
-  'Return ONLY valid JSON: {"findings":[{"ruleId","file","line","level","confidence","message","rationale","suggestedFix"}]}.',
+  'Return ONLY valid JSON: {"schemaVersion":1,"findings":[{"ruleId","file","line","level","confidence","message","rationale","suggestedFix"}]} or NO_MATERIAL_ISSUES.',
   `Allowed ruleId values: ${LLM_RULE_TAXONOMY.join(', ')}.`,
   'Only reference files present in the packet below. Never suggest more than 20 findings.',
 ].join('\n');
@@ -80,7 +95,7 @@ export function isPreSendDeniedPath(relPath) {
 }
 
 function getPresetMaxBytes(preset) {
-  return String(preset || 'codex').toLowerCase() === 'claude' ? CLAUDE_MAX_BYTES : CODEX_MAX_BYTES;
+  return CLAUDE_PRESETS.has(String(preset || 'diff').toLowerCase()) ? CLAUDE_MAX_BYTES : CODEX_MAX_BYTES;
 }
 
 function truncateUtf8(str, maxBytes) {
@@ -89,19 +104,42 @@ function truncateUtf8(str, maxBytes) {
   return buf.toString('utf8');
 }
 
+function isBinaryBuffer(buf) {
+  const slice = buf.subarray(0, Math.min(buf.length, 8192));
+  return slice.includes(0);
+}
+
+async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
+  const args = baseRef
+    ? ['diff', '--no-textconv', '--no-ext-diff', '--name-only', `${baseRef}...HEAD`]
+    : ['status', '--porcelain'];
+  const res = await runHardenedGit(args, repoRoot, 10000);
+  if (!res || !res.stdout) return [];
+  const out = [];
+  for (const rawLine of res.stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const rel = baseRef ? line : line.slice(3).trim().replace(/^"|"$/g, '');
+    if (rel && !isPreSendDeniedPath(rel)) out.push(rel.replace(/\\/g, '/'));
+  }
+  return Array.from(new Set(out));
+}
+
 export function assembleScrubbedContextPacket({
   repoRoot,
-  preset = 'codex',
-  topK = 10,
+  preset = 'diff',
+  topK = DEFAULT_TOP_K,
   files = [],
   diffFiles = [],
   graphSummary = null,
 } = {}) {
   const maxBytes = getPresetMaxBytes(preset);
   const diffSet = new Set((diffFiles || []).map((f) => String(f).replace(/\\/g, '/')));
+  const scopeMode = diffSet.size > 0 ? 'diff' : 'top-k';
 
   const headerObj = {
-    preset: String(preset || 'codex'),
+    preset: String(preset || 'diff'),
+    scopeMode,
     summary: graphSummary ? scrubDeep(graphSummary) : null,
   };
   let headerText = `# Structural Summary\n${JSON.stringify(headerObj)}\n\n`;
@@ -110,18 +148,23 @@ export function assembleScrubbedContextPacket({
   }
 
   const candidates = (files || [])
-    .filter((f) => f && typeof f.path === 'string' && !isPreSendDeniedPath(f.path))
+    .filter((f) => {
+      if (!f || typeof f.path !== 'string' || isPreSendDeniedPath(f.path)) return false;
+      const norm = f.path.replace(/\\/g, '/');
+      if (scopeMode === 'diff') return diffSet.has(norm);
+      return !isTestFile(norm);
+    })
     .map((f) => ({
       path: f.path.replace(/\\/g, '/'),
-      riskScore: Number(f.riskScore || 0),
+      blastScore: Number(f.blastScore ?? f.riskScore ?? 0),
       inDiff: diffSet.has(f.path.replace(/\\/g, '/')),
     }))
     .sort((a, b) => {
       if (a.inDiff !== b.inDiff) return a.inDiff ? -1 : 1;
-      if (b.riskScore !== a.riskScore) return b.riskScore - a.riskScore;
+      if (b.blastScore !== a.blastScore) return b.blastScore - a.blastScore;
       return a.path.localeCompare(b.path);
     })
-    .slice(0, Math.max(1, Number(topK) || 10));
+    .slice(0, Math.max(1, Number(topK) || DEFAULT_TOP_K));
 
   const chunks = [headerText];
   let usedBytes = Buffer.byteLength(headerText, 'utf8');
@@ -130,14 +173,15 @@ export function assembleScrubbedContextPacket({
   for (const item of candidates) {
     const absPath = path.join(repoRoot, item.path);
     if (!fs.existsSync(absPath)) continue;
-    let raw;
+    let rawBuf;
     try {
-      raw = fs.readFileSync(absPath, 'utf8');
+      rawBuf = fs.readFileSync(absPath);
     } catch (err) {
       void err;
       continue;
     }
-    const scrubbed = scrubString(raw);
+    if (isBinaryBuffer(rawBuf)) continue;
+    const scrubbed = scrubString(rawBuf.toString('utf8'));
     const lines = scrubbed.split(/\r?\n/);
     const fileHeader = `## FILE: ${item.path}\n`;
     const fileFooter = '\n';
@@ -161,6 +205,7 @@ export function assembleScrubbedContextPacket({
     text,
     bytes: Buffer.byteLength(text, 'utf8'),
     hash,
+    scopeMode,
     sentFiles,
   };
 }
@@ -193,8 +238,12 @@ function extractJsonObject(rawStdout) {
 export function parseAndGroundLlmResponse(
   rawStdout,
   sentFiles,
-  { minConfidence = 'medium', preset = 'codex' } = {}
+  { minConfidence = 'medium', preset = 'diff', scopeMode = 'top-k' } = {}
 ) {
+  if (typeof rawStdout === 'string' && rawStdout.trim() === 'NO_MATERIAL_ISSUES') {
+    return { ok: true, findings: [] };
+  }
+
   const parsed = extractJsonObject(rawStdout);
   if (!parsed || !Array.isArray(parsed.findings)) {
     return { ok: false, findings: [], reason: 'Invalid JSON or missing findings array' };
@@ -242,7 +291,8 @@ export function parseAndGroundLlmResponse(
       rationale: raw.rationale ? scrubString(String(raw.rationale)) : undefined,
       suggestedFix: raw.suggestedFix ? scrubString(String(raw.suggestedFix)) : undefined,
       llmMeta: {
-        preset: String(preset || 'codex'),
+        preset: String(preset || 'diff'),
+        scopeMode,
       },
     });
   }
@@ -268,6 +318,7 @@ function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}
     const child = spawn(cmd, args, {
       shell: false,
       windowsHide: true,
+      env: buildScrubbedEnv({}, LLM_PROVIDER_ENV_KEYS),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const outChunks = [];
@@ -299,12 +350,13 @@ function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}
 export async function runSecondOpinionAdapter({
   repoRoot,
   files = [],
-  diffFiles = [],
+  diffFiles = null,
+  baseRef = null,
   graphSummary = null,
-  preset = 'codex',
+  preset = 'diff',
   effort = null,
   minConfidence = 'medium',
-  topK = 10,
+  topK = DEFAULT_TOP_K,
   cacheDir = null,
   cacheTtlDays = DEFAULT_CACHE_TTL_DAYS,
   noCache = false,
@@ -319,13 +371,20 @@ export async function runSecondOpinionAdapter({
     throw err;
   }
 
-  const effectivePreset = String(preset || 'codex').toLowerCase() === 'claude' ? 'claude' : 'codex';
+  const effectivePreset = String(preset || 'diff').toLowerCase();
+  const resolvedDiffFiles =
+    Array.isArray(diffFiles)
+      ? diffFiles
+      : baseRef
+        ? await collectDiffFilesIfAvailable(repoRoot, baseRef)
+        : [];
+
   const packet = assembleScrubbedContextPacket({
     repoRoot,
     preset: effectivePreset,
     topK,
     files,
-    diffFiles,
+    diffFiles: resolvedDiffFiles,
     graphSummary,
   });
 
@@ -345,9 +404,11 @@ export async function runSecondOpinionAdapter({
       warnings: [],
       llmMeta: {
         preset: effectivePreset,
+        scopeMode: packet.scopeMode,
         packetBytes: packet.bytes,
         sentFileCount: packet.sentFiles.size,
         cacheKey,
+        cacheHit: false,
       },
     };
   }
@@ -363,12 +424,15 @@ export async function runSecondOpinionAdapter({
         cached: true,
         findings: cached.findings,
         warnings: [],
-        llmMeta: { ...(cached.llmMeta || {}), cached: true, cacheKey },
+        llmMeta: { ...(cached.llmMeta || {}), cached: true, cacheHit: true, cacheKey },
       };
     }
   }
 
-  const binPath = commandRunner === defaultCommandRunner ? discoverSecondOpinionBin({ llmBin }) : (llmBin || 'second-opinion.mjs');
+  const binPath =
+    commandRunner === defaultCommandRunner
+      ? discoverSecondOpinionBin({ llmBin })
+      : llmBin || 'second-opinion.mjs';
   if (!binPath) {
     return {
       tool: SECOND_OPINION_TOOL_ID,
@@ -377,7 +441,7 @@ export async function runSecondOpinionAdapter({
       cached: false,
       findings: [],
       warnings: ['second-opinion binary not found; skipping LLM advisory review'],
-      llmMeta: { preset: effectivePreset, cacheKey },
+      llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
     };
   }
 
@@ -388,6 +452,7 @@ export async function runSecondOpinionAdapter({
 
   try {
     fs.writeFileSync(promptFile, fullPrompt, { encoding: 'utf8', mode: 0o600 });
+    const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
     const args = [
       binPath,
       '--preset',
@@ -399,7 +464,7 @@ export async function runSecondOpinionAdapter({
       '--max-bytes',
       String(getPresetMaxBytes(effectivePreset)),
       '--timeout',
-      String(timeoutMs),
+      String(timeoutSec),
     ];
 
     const runResult = await commandRunner(process.execPath, args, { timeoutMs });
@@ -413,13 +478,14 @@ export async function runSecondOpinionAdapter({
         warnings: [
           `second-opinion degraded (status=${runResult ? runResult.status : 'unknown'}): ${scrubString(String((runResult && runResult.stderr) || 'execution failed'))}`,
         ],
-        llmMeta: { preset: effectivePreset, cacheKey },
+        llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
       };
     }
 
     const parsed = parseAndGroundLlmResponse(runResult.stdout, packet.sentFiles, {
       minConfidence,
       preset: effectivePreset,
+      scopeMode: packet.scopeMode,
     });
     if (!parsed.ok) {
       return {
@@ -429,16 +495,18 @@ export async function runSecondOpinionAdapter({
         cached: false,
         findings: [],
         warnings: [`second-opinion parse degraded: ${parsed.reason}`],
-        llmMeta: { preset: effectivePreset, cacheKey },
+        llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
       };
     }
 
     const llmMeta = {
       preset: effectivePreset,
+      scopeMode: packet.scopeMode,
       packetBytes: packet.bytes,
       sentFileCount: packet.sentFiles.size,
       cacheKey,
       cached: false,
+      cacheHit: false,
     };
 
     writeLlmCache(effectiveCacheDir, cacheKey, {

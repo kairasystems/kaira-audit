@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { basename, posix } from 'node:path';
 import { collectRepoFiles } from '../fs/collect.mjs';
 import { detectArchetypes } from './archetypes.mjs';
-import { calcBlast, calcHealth, findStronglyConnectedComponents } from './metrics.mjs';
+import { buildBlastIndex, calcBlast, calcHealth, findStronglyConnectedComponents } from './metrics.mjs';
 import { isCode, isIncluded, isOversized, isTestFile, parseFile } from './parsers.mjs';
 import { detectPatterns, detectSecurity } from './security-rules.mjs';
 
@@ -202,9 +202,10 @@ export async function analyzeFiles(rawFiles, options = {}) {
     });
   }
 
+  const blastIndex = buildBlastIndex(connections, parsedFiles);
   const blastByFile = Object.create(null);
   for (const f of parsedFiles) {
-    blastByFile[f.path] = calcBlast(f.path, connections, parsedFiles);
+    blastByFile[f.path] = calcBlast(f.path, connections, parsedFiles, blastIndex);
   }
 
   const stats = {

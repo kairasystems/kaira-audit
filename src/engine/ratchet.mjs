@@ -1,6 +1,7 @@
 import fs from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { writeFileAtomic } from './fs/atomic.mjs';
 import { compileExcludePatterns, matchesExcludePattern } from './fs/exclude.mjs';
 import { assertSecretSafePayload, isSecretFinding } from './redaction.mjs';
 
@@ -274,10 +275,7 @@ export function buildBaselineDocument(findings, options = {}) {
 
 export async function writeBaselineFile(filePath, doc) {
   assertSecretSafePayload(doc, 'baseline');
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmpPath, JSON.stringify(doc, null, 2) + '\n', 'utf8');
-  await rename(tmpPath, filePath);
-  return filePath;
+  return writeFileAtomic(filePath, JSON.stringify(doc, null, 2) + '\n');
 }
 
 export async function getBaselineStatus(repoRoot, options = {}) {

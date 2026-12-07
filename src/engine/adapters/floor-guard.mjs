@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
-
-const execFileAsync = promisify(execFile);
+import { runHardenedGit } from '../process-utils.mjs';
 
 const SUPPRESSIONS_RE =
   /@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable|biome-ignore|oxlint-disable|#\s*noqa|#\s*type:\s*ignore|istanbul ignore|c8 ignore|nosemgrep|gitleaks:allow|Stryker disable/;
@@ -18,17 +15,8 @@ const IS_DOC_RE = /\.(?:md|mdx|txt)$/i;
 const IS_SELF_GUARD_RE = /(?:^|\/)(?:floor-guard|test-guards)\.mjs$/;
 
 async function runGit(args, cwd) {
-  try {
-    const { stdout } = await execFileAsync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      maxBuffer: 10 * 1024 * 1024,
-      timeout: 15000,
-    });
-    return stdout;
-  } catch {
-    return null;
-  }
+  const res = await runHardenedGit(args, cwd, 15000);
+  return res ? res.stdout : null;
 }
 
 function loadConstraintsIgnore(repoRoot) {
@@ -41,7 +29,8 @@ function loadConstraintsIgnore(repoRoot) {
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('#'));
     return compileExcludePatterns(lines);
-  } catch {
+  } catch (err) {
+    void err;
     return [];
   }
 }
@@ -69,7 +58,7 @@ export const floorGuardAdapter = {
       if (mergeBase) diffTarget = mergeBase;
     }
 
-    const trackedDiff = await runGit(['diff', '--unified=0', diffTarget, '--'], top);
+    const trackedDiff = await runGit(['diff', '--no-textconv', '--no-ext-diff', '--unified=0', diffTarget, '--'], top);
     if (trackedDiff === null) {
       return {
         findings: [],

@@ -5,17 +5,25 @@ import { homedir } from 'node:os';
 import path, { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { discoverSecondOpinionBin } from './adapters/second-opinion.mjs';
+import { astGrepAdapter } from './adapters/ast-grep.mjs';
+import { clippyAdapter } from './adapters/clippy.mjs';
+import { mypyAdapter } from './adapters/mypy.mjs';
+import { osvScannerAdapter } from './adapters/osv-scanner.mjs';
+import { ruffAdapter } from './adapters/ruff.mjs';
+import { semgrepAdapter } from './adapters/semgrep.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PACKAGE_ROOT = join(__dirname, '..', '..');
 
 const OPTIONAL_ADAPTER_SPECS = [
-  { id: 'ast-grep', binaries: ['ast-grep', 'sg'] },
-  { id: 'ruff', binaries: ['ruff'] },
-  { id: 'mypy', binaries: ['mypy'] },
-  { id: 'clippy', binaries: ['cargo-clippy', 'cargo'] },
-  { id: 'osv-scanner', binaries: ['osv-scanner'] },
-  { id: 'semgrep', binaries: ['semgrep'] },
-];
+  astGrepAdapter,
+  ruffAdapter,
+  mypyAdapter,
+  clippyAdapter,
+  osvScannerAdapter,
+  semgrepAdapter,
+].map((a) => ({ id: a.id, binaries: a.binaries }));
 
 export function findBinaryOnPath(name, options = {}) {
   const platform = options.platform || process.platform;
@@ -127,25 +135,20 @@ async function checkVendorAssets(packageRoot, verifyHashes) {
 }
 
 function checkSecondOpinion(candidates) {
-  const list =
-    candidates !== undefined
-      ? candidates
-      : [
-          process.env.KAIRA_SECOND_OPINION_BIN,
-          join(homedir(), '.gemini', 'config', 'plugins', 'kaira-kit', 'scripts', 'second-opinion.mjs'),
-        ].filter(Boolean);
-
-  for (const candidate of list) {
-    try {
-      const stat = fs.statSync(candidate);
-      if (stat.isFile()) {
-        return { found: true, path: candidate };
+  if (candidates !== undefined) {
+    for (const candidate of candidates) {
+      try {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile()) return { found: true, path: candidate };
+      } catch (err) {
+        void err;
+        continue;
       }
-    } catch {
-      continue;
     }
+    return { found: false, path: null };
   }
-  return { found: false, path: null };
+  const foundPath = discoverSecondOpinionBin();
+  return foundPath ? { found: true, path: foundPath } : { found: false, path: null };
 }
 
 export async function runDoctor(options = {}) {

@@ -236,64 +236,64 @@ export function detectSecurity(files, archetypeInfo = null) {
       }
     }
 
-    // 8. Python-only security checks
+    // 8. Python-only security checks (against codeOnly so string literals are excluded)
     if (isPy) {
-      if (/\beval\s*\(/.test(stripped)) {
+      if (/\beval\s*\(/.test(codeOnly)) {
         findings.push({
           ruleId: 'graph-ast/python-eval',
           severity: 'high',
           title: 'Python eval()',
           file: f.name || filePath.split('/').pop(),
           path: filePath,
-          line: findLineNumber(lines, /\beval\s*\(/),
+          line: findLineNumber(codeOnlyLines, /\beval\s*\(/),
           desc: 'eval() executes arbitrary Python code. Use ast.literal_eval().',
           category: 'security',
         });
       }
-      if (/\bexec\s*\(/.test(stripped)) {
+      if (/\bexec\s*\(/.test(codeOnly)) {
         findings.push({
           ruleId: 'graph-ast/python-exec',
           severity: 'high',
           title: 'Python exec()',
           file: f.name || filePath.split('/').pop(),
           path: filePath,
-          line: findLineNumber(lines, /\bexec\s*\(/),
+          line: findLineNumber(codeOnlyLines, /\bexec\s*\(/),
           desc: 'exec() executes arbitrary Python code.',
           category: 'security',
         });
       }
-      if (/\bpickle\.loads?\s*\(/.test(stripped)) {
+      if (/\bpickle\.loads?\s*\(/.test(codeOnly)) {
         findings.push({
           ruleId: 'graph-ast/python-pickle',
           severity: 'high',
           title: 'Pickle Deserialization',
           file: f.name || filePath.split('/').pop(),
           path: filePath,
-          line: findLineNumber(lines, /\bpickle\.loads?\s*\(/),
+          line: findLineNumber(codeOnlyLines, /\bpickle\.loads?\s*\(/),
           desc: 'pickle deserialization can execute arbitrary code on untrusted input.',
           category: 'security',
         });
       }
-      if (!isTestOrFixture && /\bsubprocess\.\w+\([^)]*shell\s*=\s*True/.test(stripped)) {
+      if (!isTestOrFixture && /\bsubprocess\.\w+\([^)]*shell\s*=\s*True/.test(codeOnly)) {
         findings.push({
           ruleId: 'graph-ast/python-subprocess-shell',
           severity: 'high',
           title: 'Python Subprocess Shell Injection',
           file: f.name || filePath.split('/').pop(),
           path: filePath,
-          line: findLineNumber(lines, /shell\s*=\s*True/),
+          line: findLineNumber(codeOnlyLines, /shell\s*=\s*True/),
           desc: 'subprocess with shell=True is vulnerable to command injection.',
           category: 'security',
         });
       }
-      if (/\bos\.(?:system|popen)\s*\(/.test(stripped)) {
+      if (/\bos\.(?:system|popen)\s*\(/.test(codeOnly)) {
         findings.push({
           ruleId: 'graph-ast/python-os-system',
           severity: 'high',
           title: 'Python OS Command Execution',
           file: f.name || filePath.split('/').pop(),
           path: filePath,
-          line: findLineNumber(lines, /\bos\.(?:system|popen)\s*\(/),
+          line: findLineNumber(codeOnlyLines, /\bos\.(?:system|popen)\s*\(/),
           desc: 'os.system()/os.popen() invoke a shell. Use subprocess with shell=False.',
           category: 'security',
         });

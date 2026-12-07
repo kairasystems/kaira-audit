@@ -137,7 +137,18 @@ export async function loadRepoConfig(repoRoot, options = {}) {
       throw new ConfigValidationError(`Forbidden llm.effort "ultra" in ${filePath}`);
     }
     if (parsed.llm.preset !== undefined) {
-      if (!['codex', 'claude'].includes(String(parsed.llm.preset))) {
+      const validPresets = new Set([
+        'diff',
+        'fast',
+        'deep',
+        'triage',
+        'claude-fast',
+        'claude-deep',
+        'claude-opus',
+        'codex',
+        'claude',
+      ]);
+      if (!validPresets.has(String(parsed.llm.preset))) {
         throw new ConfigValidationError(`Invalid llm.preset "${parsed.llm.preset}" in ${filePath}`);
       }
       llm.preset = parsed.llm.preset;

@@ -3,3 +3,11 @@ vendor/**
 
 # Test fixture files (may contain intentional synthetic patterns)
 tests/fixtures/**
+
+# Intentional fork-pruned legacy CodeFlow tests (CONSTRAINTS.md E1-E6, ADR 0001 / ADR 0008)
+tests/card-analyzer-security.test.mjs
+tests/cli-codeflow.test.mjs
+tests/codeflow-repo-smoke.mjs
+tests/parse-url.test.mjs
+tests/remove-debug-statement.test.mjs
+tests/verify-brain-vault.mjs

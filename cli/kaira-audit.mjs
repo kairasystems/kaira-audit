@@ -88,6 +88,16 @@ export function formatHelp(command = null) {
   ].join('\n');
 }
 
+function takeOptionValue(rest, idx, flag) {
+  const next = rest[idx + 1];
+  if (next === undefined || next.startsWith('-')) {
+    return { error: `Option ${flag} requires a value` };
+  }
+  return { value: next, nextIdx: idx + 1 };
+}
+
+const VALID_FAIL_ON_CLI = new Set(['error', 'warning', 'note', 'none']);
+
 function parseScanArgs(rest) {
   const opts = {
     targetDir: '.',
@@ -117,26 +127,51 @@ function parseScanArgs(rest) {
     if (tok === '--json') opts.json = true;
     else if (tok === '--no-baseline') opts.noBaseline = true;
     else if (tok === '--update-baseline') opts.updateBaseline = true;
-    else if (tok === '--profile' && rest[i + 1]) opts.profile = rest[++i];
-    else if (tok === '--out' && rest[i + 1]) opts.outDir = rest[++i];
-    else if (tok === '--baseline' && rest[i + 1]) opts.baselinePath = rest[++i];
-    else if (tok === '--waivers' && rest[i + 1]) opts.waiversPath = rest[++i];
-    else if (tok === '--fail-on' && rest[i + 1]) opts.failOn = rest[++i];
-    else if (tok === '--with' && rest[i + 1]) opts.withAdapters.push(...rest[++i].split(','));
-    else if (tok === '--skip' && rest[i + 1]) opts.skipAdapters.push(...rest[++i].split(','));
-    else if (tok === '--require' && rest[i + 1]) opts.requireAdapters.push(...rest[++i].split(','));
-    else if (tok === '--archetype' && rest[i + 1]) opts.archetypes = rest[++i].split(',');
-    else if (tok === '--base' && rest[i + 1]) opts.baseRef = rest[++i];
-    else if (tok === '--max-commits' && rest[i + 1] !== undefined) {
-      const n = Number(rest[++i]);
-      if (!Number.isInteger(n) || n < 0) return { kind: 'error', message: `Invalid --max-commits: ${rest[i]}` };
-      opts.maxCommits = n;
-    } else if (tok === '--all-refs') opts.allRefs = true;
-    else if (tok === '--llm-bin' && rest[i + 1]) opts.llmBin = rest[++i];
-    else if (tok === '--cache-dir' && rest[i + 1]) opts.cacheDir = rest[++i];
+    else if (tok === '--all-refs') opts.allRefs = true;
     else if (tok === '--no-cache') opts.noCache = true;
     else if (tok === '--llm-dry-run') opts.llmDryRun = true;
-    else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
+    else if (
+      [
+        '--profile',
+        '--out',
+        '--baseline',
+        '--waivers',
+        '--fail-on',
+        '--with',
+        '--skip',
+        '--require',
+        '--archetype',
+        '--base',
+        '--max-commits',
+        '--llm-bin',
+        '--cache-dir',
+      ].includes(tok)
+    ) {
+      const taken = takeOptionValue(rest, i, tok);
+      if (taken.error) return { kind: 'error', message: taken.error };
+      i = taken.nextIdx;
+      const val = taken.value;
+      if (tok === '--profile') opts.profile = val;
+      else if (tok === '--out') opts.outDir = val;
+      else if (tok === '--baseline') opts.baselinePath = val;
+      else if (tok === '--waivers') opts.waiversPath = val;
+      else if (tok === '--fail-on') {
+        if (!VALID_FAIL_ON_CLI.has(val.toLowerCase())) {
+          return { kind: 'error', message: `Invalid --fail-on value: ${val}` };
+        }
+        opts.failOn = val.toLowerCase();
+      } else if (tok === '--with') opts.withAdapters.push(...val.split(','));
+      else if (tok === '--skip') opts.skipAdapters.push(...val.split(','));
+      else if (tok === '--require') opts.requireAdapters.push(...val.split(','));
+      else if (tok === '--archetype') opts.archetypes = val.split(',');
+      else if (tok === '--base') opts.baseRef = val;
+      else if (tok === '--max-commits') {
+        const n = Number(val);
+        if (!Number.isInteger(n) || n < 0) return { kind: 'error', message: `Invalid --max-commits: ${val}` };
+        opts.maxCommits = n;
+      } else if (tok === '--llm-bin') opts.llmBin = val;
+      else if (tok === '--cache-dir') opts.cacheDir = val;
+    } else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
     else if (!positionalSeen) {
       opts.targetDir = tok;
       positionalSeen = true;

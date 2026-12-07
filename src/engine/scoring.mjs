@@ -60,7 +60,12 @@ export function detectExposureCues(finding, context = {}) {
 
 export function scoreFinding(finding, blastByFile = {}, context = {}) {
   const uri = String(finding.path || '').replace(/\\/g, '/');
-  const rawBlast = blastByFile && blastByFile[uri] ? blastByFile[uri] : UNMAPPED_BLAST;
+  const rawBlast =
+    finding.in_head === false
+      ? UNMAPPED_BLAST
+      : blastByFile && blastByFile[uri]
+        ? blastByFile[uri]
+        : UNMAPPED_BLAST;
   const blastRadius = {
     score: Number.isFinite(rawBlast.score) ? rawBlast.score : 0,
     tier: rawBlast.tier || 'low',

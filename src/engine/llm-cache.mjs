@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { writeFileAtomicSync } from './fs/atomic.mjs';
 import { assertSecretSafePayload } from './redaction.mjs';
 
 export const LLM_CACHE_SCHEMA_VERSION = 1;
@@ -73,10 +74,6 @@ export function writeLlmCache(cacheDir, cacheKey, payload, { nowMs = Date.now() 
 
   assertSecretSafePayload(envelope, 'llm-cache');
 
-  fs.mkdirSync(cacheDir, { recursive: true });
   const serialized = `${JSON.stringify(envelope, null, 2)}\n`;
-  const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpPath, targetPath);
-  return targetPath;
+  return writeFileAtomicSync(targetPath, serialized, { mode: 0o600 });
 }

@@ -109,12 +109,27 @@ export function scrubDeep(value) {
   return value;
 }
 
+const SECRET_RULE_RE = /(?:^|\/|-|_)(?:hardcoded[-_]?secret|secret|credential|api[-_]?key|private[-_]?key)(?:$|\/|-|_)/i;
+
 export function isSecretFinding(finding) {
   if (!finding || typeof finding !== 'object') return false;
   if (finding.category === 'secret') return true;
   if (finding.properties && finding.properties.kaira && finding.properties.kaira.category === 'secret') return true;
-  if (typeof finding.ruleId === 'string' && finding.ruleId.startsWith('secret/')) return true;
+  if (typeof finding.ruleId === 'string' && (finding.ruleId.startsWith('secret/') || SECRET_RULE_RE.test(finding.ruleId))) {
+    return true;
+  }
   return false;
+}
+
+export function isSecretExemptPath(relPath) {
+  const filePath = String(relPath || '').replace(/\\/g, '/');
+  return (
+    filePath.startsWith('vendor/') ||
+    filePath.startsWith('.kaira-audit/') ||
+    filePath.startsWith('tests/fixtures/') ||
+    filePath === '.kaira-audit.baseline.json' ||
+    filePath === '.kaira-audit.waivers.json'
+  );
 }
 
 export function formatRedactedSecretMessage(finding) {
@@ -182,13 +197,7 @@ export function scanWorkingTreeSecrets(files) {
   for (const file of files || []) {
     if (!file || typeof file.content !== 'string' || !file.content) continue;
     const filePath = String(file.path || '').replace(/\\/g, '/');
-    if (
-      filePath.startsWith('vendor/') ||
-      filePath.startsWith('.kaira-audit/') ||
-      filePath.startsWith('tests/fixtures/') ||
-      filePath === '.kaira-audit.baseline.json' ||
-      filePath === '.kaira-audit.waivers.json'
-    ) {
+    if (isSecretExemptPath(filePath)) {
       continue;
     }
 
@@ -314,6 +323,26 @@ export function assertSecretSafePayload(payload, contextLabel = 'artifact') {
             throw new PreWriteLeakGuardError(
               `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] retains region snippet or contextRegion`
             );
+          }
+        }
+        for (const loc of res.relatedLocations || []) {
+          const pl = loc?.physicalLocation;
+          if (pl?.region?.snippet || pl?.contextRegion) {
+            throw new PreWriteLeakGuardError(
+              `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] retains relatedLocations snippet or contextRegion`
+            );
+          }
+        }
+        for (const cf of res.codeFlows || []) {
+          for (const tf of cf?.threadFlows || []) {
+            for (const tfl of tf?.locations || []) {
+              const pl = tfl?.location?.physicalLocation;
+              if (pl?.region?.snippet || pl?.contextRegion) {
+                throw new PreWriteLeakGuardError(
+                  `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] retains codeFlows snippet or contextRegion`
+                );
+              }
+            }
           }
         }
       }

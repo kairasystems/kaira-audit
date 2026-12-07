@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { matchesExcludePattern } from './exclude.mjs';
+import { compileExcludePatterns, matchesExcludePattern } from './exclude.mjs';
 
 export const DEFAULT_IGNORES = new Set([
   '.git',
@@ -34,7 +34,6 @@ export const DEFAULT_IGNORES = new Set([
   '.venv',
   'venv',
   'target',
-  'bin',
   'obj',
 ]);
 
@@ -75,70 +74,21 @@ function walk(root, current, files, options) {
 }
 
 export function collectRepoFiles(repoRoot, options = {}) {
+  const rawExcludes = Array.isArray(options.excludePatterns) ? options.excludePatterns : [];
+  const compiledExcludes = [];
+  for (const item of rawExcludes) {
+    if (typeof item === 'string') {
+      compiledExcludes.push(...compileExcludePatterns([item]));
+    } else if (item && typeof item === 'object') {
+      compiledExcludes.push(item);
+    }
+  }
   const files = [];
   walk(repoRoot, repoRoot, files, {
-    excludePatterns: options.excludePatterns || [],
+    excludePatterns: compiledExcludes,
     isIncluded: options.isIncluded || null,
     isCode: options.isCode || null,
   });
   files.sort((a, b) => a.path.localeCompare(b.path));
   return files;
-}
-
-export async function buildAnalyzed(repoRoot, parser, excludePatterns) {
-  const files = collectRepoFiles(repoRoot, {
-    excludePatterns: excludePatterns || [],
-    isIncluded: (name) => parser.isIncluded(name),
-    isCode: (name) => parser.isCode(name),
-  });
-
-  const analyzed = [];
-  const allFns = [];
-  for (const file of files) {
-    const layer = parser.detectLayer(file.path);
-    if (parser.isOversized(file.size)) {
-      analyzed.push({
-        path: file.path,
-        name: file.name,
-        folder: file.folder,
-        content: '',
-        functions: [],
-        lines: 0,
-        layer,
-        churn: 0,
-        isCode: file.isCode,
-        size: file.size,
-        analysisSkipped: 'oversized',
-        parserProvenance: 'skipped:size-limit',
-      });
-      continue;
-    }
-    let content;
-    try {
-      content = fs.readFileSync(file.fullPath, 'utf8');
-    } catch {
-      continue;
-    }
-    const isContainer = parser.isScriptContainer(file.path);
-    const actualIsCode =
-      file.isCode !== false && (!isContainer || parser.hasEmbeddedCode(content, file.path));
-    const functions = actualIsCode ? parser.extract(content, file.path) : [];
-    analyzed.push({
-      path: file.path,
-      name: file.name,
-      folder: file.folder,
-      content,
-      functions,
-      lines: content ? content.split('\n').length : 0,
-      layer,
-      churn: 0,
-      isCode: actualIsCode,
-    });
-    if (actualIsCode) {
-      for (const fn of functions) {
-        allFns.push(Object.assign({}, fn, { folder: file.folder, layer }));
-      }
-    }
-  }
-  return { analyzed, allFns };
 }

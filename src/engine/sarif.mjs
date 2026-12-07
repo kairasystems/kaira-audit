@@ -59,6 +59,9 @@ function buildResult(finding) {
         in_head: finding.in_head !== undefined ? Boolean(finding.in_head) : true,
         blob_oid: finding.blob_oid || null,
         commit_sha: finding.commit_sha || null,
+        ...(finding.occurrencesInHistory !== undefined
+          ? { occurrencesInHistory: finding.occurrencesInHistory }
+          : {}),
         enclosingSymbol: finding.enclosingSymbol || null,
         assignmentLhs: finding.assignmentLhs || null,
         advisory: Boolean(finding.advisory),

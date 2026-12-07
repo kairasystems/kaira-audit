@@ -66,26 +66,8 @@ export function findStronglyConnectedComponents(files, connections) {
   return sccs;
 }
 
-export function calcBlast(fileId, connections, files) {
+export function buildBlastIndex(connections, files) {
   const fileSet = new Set((files || []).map((f) => (typeof f === 'string' ? f : f.path)));
-  if (!fileId || !fileSet.has(fileId)) {
-    return {
-      score: 0,
-      tier: 'low',
-      directDependents: 0,
-      transitiveDependents: 0,
-      testDependents: 0,
-      relativeFanInPct: 0,
-      fnsUsed: 0,
-      impactScore: 0,
-      graphMapped: false,
-      affected: [],
-      transitive: [],
-      testAffected: [],
-      dependencies: [],
-    };
-  }
-
   const prodExportedTo = new Map();
   const testExportedTo = new Map();
   const importedFrom = new Map();
@@ -108,6 +90,38 @@ export function calcBlast(fileId, connections, files) {
     importedFrom.get(tgt).add(src);
     if (!exportedProdFns.has(src)) exportedProdFns.set(src, new Set());
     if (c.fn) exportedProdFns.get(src).add(c.fn);
+  }
+
+  let connectedProdFiles = 0;
+  for (const p of fileSet) {
+    if (isTestFile(p)) continue;
+    if (prodExportedTo.has(p) || importedFrom.has(p)) {
+      connectedProdFiles += 1;
+    }
+  }
+
+  return { fileSet, prodExportedTo, testExportedTo, importedFrom, exportedProdFns, connectedProdFiles };
+}
+
+export function calcBlast(fileId, connections, files, blastIndex = null) {
+  const idx = blastIndex || buildBlastIndex(connections, files);
+  const { fileSet, prodExportedTo, testExportedTo, importedFrom, exportedProdFns, connectedProdFiles } = idx;
+  if (!fileId || !fileSet.has(fileId)) {
+    return {
+      score: 0,
+      tier: 'low',
+      directDependents: 0,
+      transitiveDependents: 0,
+      testDependents: 0,
+      relativeFanInPct: 0,
+      fnsUsed: 0,
+      impactScore: 0,
+      graphMapped: false,
+      affected: [],
+      transitive: [],
+      testAffected: [],
+      dependencies: [],
+    };
   }
 
   const directDeps = prodExportedTo.has(fileId)
@@ -140,14 +154,6 @@ export function calcBlast(fileId, connections, files) {
   let impactScore = directDeps.length;
   for (const depth of transitiveDepth.values()) {
     impactScore += 1 / depth;
-  }
-
-  let connectedProdFiles = 0;
-  for (const p of fileSet) {
-    if (isTestFile(p)) continue;
-    if (prodExportedTo.has(p) || importedFrom.has(p)) {
-      connectedProdFiles += 1;
-    }
   }
 
   const fnsUsed = exportedProdFns.has(fileId) ? exportedProdFns.get(fileId).size : 0;

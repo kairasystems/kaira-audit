@@ -1,7 +1,22 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import {
+  HARDENED_GIT_ENV,
+  HARDENED_GIT_PREFIX,
+  buildScrubbedEnv,
+  spawnHardenedGit,
+  spawnStreamingCommand,
+} from './process-utils.mjs';
+
+export {
+  HARDENED_GIT_ENV,
+  HARDENED_GIT_PREFIX,
+  buildScrubbedEnv,
+  spawnHardenedGit,
+  spawnStreamingCommand,
+};
 import { astGrepAdapter } from './adapters/ast-grep.mjs';
 import { clippyAdapter } from './adapters/clippy.mjs';
 import { floorGuardAdapter } from './adapters/floor-guard.mjs';
@@ -58,94 +73,6 @@ const PROFILE_DEFAULTS = {
   forensics: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'git-forensics'],
   llm: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'second-opinion'],
 };
-
-const SAFE_ENV_KEYS = new Set([
-  'PATH',
-  'PATHEXT',
-  'SYSTEMROOT',
-  'COMSPEC',
-  'WINDIR',
-  'HOME',
-  'USERPROFILE',
-  'TMP',
-  'TEMP',
-  'TMPDIR',
-  'LANG',
-  'LC_ALL',
-]);
-
-export function buildScrubbedEnv(extra = {}) {
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (SAFE_ENV_KEYS.has(k.toUpperCase()) && typeof v === 'string') {
-      env[k] = v;
-    }
-  }
-  return { ...env, ...extra };
-}
-
-export const HARDENED_GIT_PREFIX = [
-  '-c', 'core.fsmonitor=false',
-  '-c', 'core.pager=cat',
-  '-c', 'core.quotePath=false',
-  '--no-pager',
-  '--no-optional-locks',
-];
-
-export const HARDENED_GIT_ENV = {
-  GIT_TERMINAL_PROMPT: '0',
-  GIT_OPTIONAL_LOCKS: '0',
-  LC_ALL: 'C',
-};
-
-export function spawnStreamingCommand(binary, args, options = {}) {
-  const child = spawn(binary, args, {
-    cwd: options.cwd || process.cwd(),
-    env: buildScrubbedEnv(options.env || {}),
-    shell: false,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-
-  let timedOut = false;
-  let timer = null;
-  if (options.timeoutMs && options.timeoutMs > 0) {
-    timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, options.timeoutMs);
-  }
-
-  const exitPromise = new Promise((resolveExit) => {
-    child.on('error', (err) => {
-      if (timer) clearTimeout(timer);
-      resolveExit({ exitCode: 1, timedOut, error: err });
-    });
-    child.on('close', (code) => {
-      if (timer) clearTimeout(timer);
-      resolveExit({ exitCode: typeof code === 'number' ? code : 1, timedOut, error: null });
-    });
-  });
-
-  return {
-    child,
-    stdin: child.stdin,
-    stdout: child.stdout,
-    stderr: child.stderr,
-    waitForExit: () => exitPromise,
-    kill: () => {
-      if (timer) clearTimeout(timer);
-      child.kill();
-    },
-  };
-}
-
-export function spawnHardenedGit(gitArgs, options = {}) {
-  return spawnStreamingCommand(options.gitBin || 'git', [...HARDENED_GIT_PREFIX, ...gitArgs], {
-    ...options,
-    env: { ...HARDENED_GIT_ENV, ...(options.env || {}) },
-  });
-}
 
 export async function runExternalCommand(binary, args, options = {}) {
   const timeout = options.timeoutMs || 30000;
@@ -216,7 +143,53 @@ export function selectAdapters({
   };
 }
 
-function readWorkingTreeFilesForSecrets(repoRoot, excludePatterns) {
+function collectEntrypoints(repoRoot, graphFiles) {
+  const entrypoints = new Set();
+  const pkgPath = join(repoRoot, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      const addPath = (p) => {
+        if (typeof p === 'string' && p.trim()) {
+          entrypoints.add(p.trim().replace(/^\.\//, '').replace(/\\/g, '/'));
+        }
+      };
+      addPath(pkg.main);
+      if (typeof pkg.bin === 'string') addPath(pkg.bin);
+      else if (pkg.bin && typeof pkg.bin === 'object') {
+        for (const v of Object.values(pkg.bin)) addPath(v);
+      }
+      if (typeof pkg.exports === 'string') addPath(pkg.exports);
+      else if (pkg.exports && typeof pkg.exports === 'object') {
+        for (const v of Object.values(pkg.exports)) {
+          if (typeof v === 'string') addPath(v);
+          else if (v && typeof v === 'object') {
+            addPath(v.import || v.default || v.require);
+          }
+        }
+      }
+    } catch (err) {
+      void err;
+    }
+  }
+  for (const f of graphFiles || []) {
+    if (!f || !f.path) continue;
+    const norm = f.path.replace(/\\/g, '/');
+    if (norm.endsWith('.py') || norm.startsWith('bin/') || norm.startsWith('cli/')) {
+      try {
+        const head = fs.readFileSync(join(repoRoot, norm), 'utf8').slice(0, 512);
+        if (head.startsWith('#!') || /@(?:app|router)\.(?:get|post|put|delete|patch|route)\b/.test(head)) {
+          entrypoints.add(norm);
+        }
+      } catch (err) {
+        void err;
+      }
+    }
+  }
+  return entrypoints;
+}
+
+function readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPath = null) {
   const entries = collectRepoFiles(repoRoot, {
     excludePatterns: excludePatterns || [],
     isIncluded,
@@ -227,11 +200,13 @@ function readWorkingTreeFilesForSecrets(repoRoot, excludePatterns) {
     let content;
     try {
       content = fs.readFileSync(entry.fullPath, 'utf8');
-    } catch {
+    } catch (err) {
+      void err;
       continue;
     }
     if (content.includes('\0')) continue;
-    out.push({ path: entry.path, content, functions: [] });
+    const functions = functionsByPath && functionsByPath.get(entry.path) ? functionsByPath.get(entry.path) : [];
+    out.push({ path: entry.path, content, functions });
   }
   return out;
 }
@@ -290,7 +265,13 @@ export async function runAudit(options = {}) {
 
   // 2. Built-in working-tree secret detector
   if (selectedSet.has('secrets')) {
-    const secretFiles = readWorkingTreeFilesForSecrets(repoRoot, excludePatterns);
+    const functionsByPath = new Map();
+    for (const f of graph?.files || []) {
+      if (f && f.path && Array.isArray(f.functions)) {
+        functionsByPath.set(f.path, f.functions);
+      }
+    }
+    const secretFiles = readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPath);
     const secretFindings = scanWorkingTreeSecrets(secretFiles);
     rawRuns.push({
       adapterId: 'secrets',
@@ -326,10 +307,12 @@ export async function runAudit(options = {}) {
       allRefs: options.allRefs,
     });
     if (gfRes.partialHistory) partialHistory = true;
+    const gfRequiredFail = Boolean(gfRes.skippedNonGit && required.has('git-forensics'));
+    if (gfRequiredFail) executionError = true;
     rawRuns.push({
       adapterId: 'git-forensics',
       toolName: 'kaira-audit/git-forensics',
-      executionSuccessful: true,
+      executionSuccessful: !gfRequiredFail,
       notifications: gfRes.notifications || [],
       findings: gfRes.findings || [],
     });
@@ -432,35 +415,56 @@ export async function runAudit(options = {}) {
     });
   }
 
+  const entrypoints = collectEntrypoints(repoRoot, graph?.files || []);
+
   if (selectedSet.has('second-opinion')) {
     const llmCfg = repoConfig.llm || {};
     const graphFiles = (graph?.files || []).map((f) => ({
       path: f.path,
-      loc: f.loc || 0,
-      riskScore: f.riskScore || (blastByFile && blastByFile[f.path]?.dependentsCount) || 0,
+      lines: f.lines || 0,
+      blastScore: (blastByFile && blastByFile[f.path]?.score) || 0,
     }));
+    const topHubs = [...graphFiles]
+      .sort((a, b) => b.blastScore - a.blastScore || a.path.localeCompare(b.path))
+      .slice(0, 10)
+      .map((h) => ({ path: h.path, blastScore: h.blastScore }));
+    const existingFindings = rawRuns
+      .flatMap((r) => r.findings || [])
+      .slice(0, 50)
+      .map((f) => ({ ruleId: f.ruleId, file: f.path, line: f.line || 1 }));
+
     const llmRes = await runSecondOpinionAdapter({
       repoRoot,
       files: graphFiles,
+      baseRef: options.baseRef || null,
       graphSummary: {
         totalFiles: graph?.files?.length || 0,
-        totalEdges: graph?.edges?.length || 0,
+        totalEdges: graph?.connections?.length || 0,
+        archetypes: graph?.archetypes || [],
+        entrypoints: Array.from(entrypoints).slice(0, 20),
+        topHubs,
+        existingFindings,
       },
-      preset: options.llmPreset || llmCfg.preset || 'codex',
+      preset: options.llmPreset || llmCfg.preset || 'diff',
       minConfidence: options.llmMinConfidence || llmCfg.minConfidence || 'medium',
-      topK: options.llmTopK || llmCfg.topK || 10,
-      cacheDir: options.llmCacheDir || null,
+      topK: options.llmTopK || llmCfg.topK || 8,
+      cacheDir: options.llmCacheDir || join(outDir, 'cache', 'llm'),
       cacheTtlDays: llmCfg.cacheTtlDays,
       noCache: Boolean(options.noCache),
       dryRun: Boolean(options.llmDryRun),
       llmBin: options.llmBin || null,
       ...(options.llmCommandRunner ? { commandRunner: options.llmCommandRunner } : {}),
     });
+    const llmRequiredFail = Boolean(required.has('second-opinion') && llmRes.status !== 'ok');
+    if (llmRequiredFail) executionError = true;
     rawRuns.push({
       adapterId: 'second-opinion',
       toolName: 'kaira-audit/second-opinion',
-      executionSuccessful: llmRes.status !== 'error',
-      notifications: (llmRes.warnings || []).map((w) => ({ level: 'warning', message: w })),
+      executionSuccessful: !llmRequiredFail && llmRes.status !== 'error',
+      notifications: (llmRes.warnings || []).map((w) => ({
+        level: llmRequiredFail ? 'error' : 'warning',
+        message: w,
+      })),
       findings: (llmRes.findings || []).map((f) => ({
         ...f,
         path: f.file || f.path || '',
@@ -477,7 +481,7 @@ export async function runAudit(options = {}) {
     const fingerprinted = assignFingerprints(redacted);
     const scored = fingerprinted.map((f) => ({
       ...f,
-      scoring: scoreFinding(f, blastByFile, {}),
+      scoring: scoreFinding(f, blastByFile, { entrypoints }),
     }));
     const { findings: ratcheted, expiredWaivers } = applyBaselineAndWaivers(scored, {
       baseline,
@@ -485,7 +489,7 @@ export async function runAudit(options = {}) {
       todayUtc: options.todayUtc,
     });
     for (const item of ratcheted) {
-      allFindings.push({ ...item, _expiredWaivers: expiredWaivers });
+      allFindings.push(item);
     }
     return {
       ...run,

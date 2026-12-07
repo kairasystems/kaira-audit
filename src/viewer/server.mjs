@@ -136,77 +136,88 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
   const indexHtml = await fs.readFile(indexHtmlPath);
 
   const server = http.createServer(async (req, res) => {
-    if (!isAllowedCliRequest(req)) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Forbidden: loopback Host and Origin required.');
-      return;
-    }
-
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
-      res.end('Method Not Allowed: viewer is strictly read-only.');
-      return;
-    }
-
-    let url;
     try {
-      url = new URL(req.url || '/', 'http://127.0.0.1');
-    } catch {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Bad Request');
-      return;
-    }
-
-    const pathname = url.pathname;
-
-    if (pathname === '/__kaira/bundle') {
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(req.method === 'HEAD' ? undefined : bundleJson);
-      return;
-    }
-
-    if (pathname === '/' || pathname === '/index.html') {
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(req.method === 'HEAD' ? undefined : indexHtml);
-      return;
-    }
-
-    if (pathname.startsWith('/vendor/')) {
-      const rel = pathname.slice('/vendor/'.length);
-      const safeFile = await resolveSafeVendorFile(vendorRoot, rel);
-      if (!safeFile) {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Not Found');
+      if (!isAllowedCliRequest(req)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden: loopback Host and Origin required.');
         return;
       }
-      const ext = extname(safeFile).toLowerCase();
-      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-      const bytes = await fs.readFile(safeFile);
-      res.writeHead(200, {
-        'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=3600',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(req.method === 'HEAD' ? undefined : bytes);
-      return;
-    }
 
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not Found');
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
+        res.end('Method Not Allowed: viewer is strictly read-only.');
+        return;
+      }
+
+      let url;
+      try {
+        url = new URL(req.url || '/', 'http://127.0.0.1');
+      } catch (err) {
+        void err;
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Bad Request');
+        return;
+      }
+
+      const pathname = url.pathname;
+
+      if (pathname === '/__kaira/bundle') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(req.method === 'HEAD' ? undefined : bundleJson);
+        return;
+      }
+
+      if (pathname === '/' || pathname === '/index.html') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(req.method === 'HEAD' ? undefined : indexHtml);
+        return;
+      }
+
+      if (pathname.startsWith('/vendor/')) {
+        const rel = pathname.slice('/vendor/'.length);
+        const safeFile = await resolveSafeVendorFile(vendorRoot, rel);
+        if (!safeFile) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+        const ext = extname(safeFile).toLowerCase();
+        const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+        const bytes = await fs.readFile(safeFile);
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(req.method === 'HEAD' ? undefined : bytes);
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+    } catch (err) {
+      void err;
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Internal Server Error');
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
   });
 
   return server;
 }
 
-export function openBrowser(url, spawnFn = spawn) {
+export function openBrowser(url, spawnFn = spawn, stderr = process.stderr) {
   let cmd;
   let args;
   if (process.platform === 'win32') {
@@ -222,11 +233,12 @@ export function openBrowser(url, spawnFn = spawn) {
   try {
     const child = spawnFn(cmd, args, { detached: true, stdio: 'ignore' });
     child.on('error', () => {
-      process.stderr.write(`Could not open browser automatically. Open manually: ${url}\n`);
+      stderr.write(`Could not open browser automatically. Open manually: ${url}\n`);
     });
     if (typeof child.unref === 'function') child.unref();
-  } catch {
-    process.stderr.write(`Could not open browser automatically. Open manually: ${url}\n`);
+  } catch (err) {
+    void err;
+    stderr.write(`Could not open browser automatically. Open manually: ${url}\n`);
   }
 }
 

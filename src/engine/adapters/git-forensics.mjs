@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { SECRET_PATTERNS, redactFinding } from '../redaction.mjs';
-import { spawnHardenedGit } from '../runner.mjs';
+import { SECRET_PATTERNS, isSecretExemptPath, redactFinding } from '../redaction.mjs';
+import { spawnHardenedGit } from '../process-utils.mjs';
 
 const DEFAULTS = {
   maxCommits: 1000,
@@ -16,24 +16,44 @@ const DEFAULTS = {
 const ZERO_OID = '0000000000000000000000000000000000000000';
 const LFS_PREFIX = 'version https://git-lfs.github.com/spec/v1';
 
+async function writeOidsSafely(proc, oids) {
+  let exited = false;
+  const exitP = proc.waitForExit().then(() => {
+    exited = true;
+  });
+  proc.stdin.on('error', (err) => {
+    void err;
+  });
+  for (const oid of oids) {
+    if (exited || proc.stdin.destroyed || proc.stdin.writableEnded) break;
+    const ok = proc.stdin.write(`${oid}\n`);
+    if (!ok) {
+      await Promise.race([
+        new Promise((resolveDrain) => proc.stdin.once('drain', resolveDrain)),
+        exitP,
+      ]);
+    }
+  }
+  if (!proc.stdin.destroyed && !proc.stdin.writableEnded) {
+    proc.stdin.end();
+  }
+}
+
 async function collectGitStdout(args, cwd, timeoutMs = 15000) {
   const proc = spawnHardenedGit(args, { cwd, timeoutMs });
   const chunks = [];
   proc.stdout.on('data', (c) => chunks.push(c));
+  if (proc.stderr) proc.stderr.resume();
+  proc.stdin.on('error', (err) => {
+    void err;
+  });
   proc.stdin.end();
   const { exitCode, timedOut } = await proc.waitForExit();
   return { exitCode, timedOut, buffer: Buffer.concat(chunks) };
 }
 
 function isSecretScanExemptPath(filePath) {
-  const p = String(filePath || '').replace(/\\/g, '/');
-  return (
-    p.startsWith('vendor/') ||
-    p.startsWith('tests/fixtures/') ||
-    p.startsWith('.kaira-audit/') ||
-    p === '.kaira-audit.baseline.json' ||
-    p === '.kaira-audit.waivers.json'
-  );
+  return isSecretExemptPath(filePath);
 }
 
 function isBinaryBuffer(buf) {
@@ -126,11 +146,13 @@ async function stageBHistoryWalk(cwd, bounds, startMs) {
             oid,
             path: filePath,
             earliestCommitSha: currentCommit,
+            earliestOrder: commitCount,
             occurrences: 1,
           });
         } else {
           const rec = uniqueBlobs.get(oid);
           rec.earliestCommitSha = currentCommit;
+          rec.earliestOrder = commitCount;
           rec.occurrences += 1;
         }
       }
@@ -150,13 +172,9 @@ async function stageCBatchCheck(cwd, oids, timeoutMs) {
 
   const chunks = [];
   proc.stdout.on('data', (c) => chunks.push(c));
+  if (proc.stderr) proc.stderr.resume();
 
-  for (const oid of oids) {
-    if (!proc.stdin.write(`${oid}\n`)) {
-      await new Promise((r) => proc.stdin.once('drain', r));
-    }
-  }
-  proc.stdin.end();
+  await writeOidsSafely(proc, oids);
   await proc.waitForExit();
 
   const text = Buffer.concat(chunks).toString('utf8');
@@ -199,8 +217,12 @@ async function stageDBatchScan(cwd, oids, onBlob, timeoutMs) {
         if (nl < 0) return;
         const headerLine = buf.subarray(0, nl).toString('utf8').trim();
         buf = buf.subarray(nl + 1);
+        if (!headerLine) continue;
         const parts = headerLine.split(' ');
-        if (parts.length >= 3 && parts[1] === 'blob') {
+        if (parts.length >= 2 && parts[1] === 'missing') {
+          continue;
+        }
+        if (parts.length >= 3 && Number.isFinite(Number(parts[2]))) {
           curOid = parts[0];
           curType = parts[1];
           curSize = Number(parts[2]);
@@ -222,13 +244,9 @@ async function stageDBatchScan(cwd, oids, onBlob, timeoutMs) {
     buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
     parseAvailable();
   });
+  if (proc.stderr) proc.stderr.resume();
 
-  for (const oid of oids) {
-    if (!proc.stdin.write(`${oid}\n`)) {
-      await new Promise((r) => proc.stdin.once('drain', r));
-    }
-  }
-  proc.stdin.end();
+  await writeOidsSafely(proc, oids);
   await proc.waitForExit();
   parseAvailable();
 }
@@ -282,7 +300,7 @@ export const gitForensicsAdapter = {
     const topRes = await collectGitStdout(['rev-parse', '--show-toplevel'], cwd, 10000);
     if (topRes.exitCode !== 0) {
       notifications.push({ level: 'note', message: 'git-forensics skipped: target is not a Git repository' });
-      return { findings, notifications, partialHistory: false };
+      return { findings, notifications, partialHistory: false, skippedNonGit: true };
     }
 
     const shallowRes = await collectGitStdout(['rev-parse', '--is-shallow-repository'], cwd, 10000);
@@ -453,8 +471,10 @@ export const gitForensicsAdapter = {
           const isLiveInHead = headSecretHmacs.has(hit.digest);
           if (isLiveInHead) continue;
           const key = `${hit.ruleId}|${meta.path}|${hit.digest}`;
+          const candidateOrder = meta.earliestOrder ?? 0;
           if (!historicalSecrets.has(key)) {
             historicalSecrets.set(key, {
+              earliestOrder: candidateOrder,
               finding: redactFinding({
                 adapterId: 'git-forensics',
                 ruleId: hit.ruleId,
@@ -466,6 +486,7 @@ export const gitForensicsAdapter = {
                 in_head: isLiveInHead,
                 blob_oid: oid,
                 commit_sha: meta.earliestCommitSha,
+                occurrencesInHistory: meta.occurrences,
                 snippet: null,
               }),
               occurrencesInHistory: meta.occurrences,
@@ -473,6 +494,12 @@ export const gitForensicsAdapter = {
           } else {
             const existing = historicalSecrets.get(key);
             existing.occurrencesInHistory += meta.occurrences;
+            existing.finding.occurrencesInHistory = existing.occurrencesInHistory;
+            if (candidateOrder > existing.earliestOrder) {
+              existing.earliestOrder = candidateOrder;
+              existing.finding.commit_sha = meta.earliestCommitSha;
+              existing.finding.blob_oid = oid;
+            }
           }
         }
       },

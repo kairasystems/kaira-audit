@@ -8,7 +8,7 @@ export {
   compileExcludePatterns,
   matchesExcludePattern,
 } from './fs/exclude.mjs';
-export { DEFAULT_IGNORES, collectRepoFiles, buildAnalyzed } from './fs/collect.mjs';
+export { DEFAULT_IGNORES, collectRepoFiles } from './fs/collect.mjs';
 export {
   initTreeSitter,
   parseFile,

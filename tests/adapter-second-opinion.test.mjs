@@ -53,7 +53,7 @@ test('llm-cache: writeLlmCache + readLlmCache honors 7-day TTL hit and 8-day exp
     const payload = {
       findings: [
         {
-          ruleId: 'llm/auth-bypass-risk',
+          ruleId: 'llm/authz-gap',
           file: 'src/auth.mjs',
           line: 12,
           level: 'warning',
@@ -72,7 +72,7 @@ test('llm-cache: writeLlmCache + readLlmCache honors 7-day TTL hit and 8-day exp
     });
     assert.ok(hit, 'expected cache hit within 7-day TTL');
     assert.equal(hit.findings.length, 1);
-    assert.equal(hit.findings[0].ruleId, 'llm/auth-bypass-risk');
+    assert.equal(hit.findings[0].ruleId, 'llm/authz-gap');
 
     const miss = readLlmCache(cacheDir, key, {
       ttlDays: 7,
@@ -210,7 +210,7 @@ test('second-opinion: parseAndGroundLlmResponse grounds files/lines, caps level/
   const rawItems = [
     // Valid finding with error -> must be capped at warning
     {
-      ruleId: 'llm/auth-bypass-risk',
+      ruleId: 'llm/authz-gap',
       file: 'src/auth.mjs',
       line: 5,
       level: 'error',
@@ -230,7 +230,7 @@ test('second-opinion: parseAndGroundLlmResponse grounds files/lines, caps level/
     },
     // Hallucinated file not in sent packet -> dropped
     {
-      ruleId: 'llm/auth-bypass-risk',
+      ruleId: 'llm/authz-gap',
       file: 'src/nonexistent.mjs',
       line: 2,
       level: 'warning',
@@ -239,7 +239,7 @@ test('second-opinion: parseAndGroundLlmResponse grounds files/lines, caps level/
     },
     // Low confidence -> dropped
     {
-      ruleId: 'llm/race-condition-risk',
+      ruleId: 'llm/race-or-state',
       file: 'src/auth.mjs',
       line: 3,
       level: 'warning',
@@ -251,7 +251,7 @@ test('second-opinion: parseAndGroundLlmResponse grounds files/lines, caps level/
   // Add 25 more valid items to test 20-finding cap
   for (let i = 0; i < 25; i++) {
     rawItems.push({
-      ruleId: 'llm/missing-input-validation',
+      ruleId: 'llm/injection-or-boundary',
       file: 'src/db.mjs',
       line: 2,
       level: 'warning',
@@ -270,7 +270,7 @@ test('second-opinion: parseAndGroundLlmResponse grounds files/lines, caps level/
   assert.ok(LLM_RULE_TAXONOMY.includes('llm/general-advisory'));
 
   const first = grounded.findings[0];
-  assert.equal(first.ruleId, 'llm/auth-bypass-risk');
+  assert.equal(first.ruleId, 'llm/authz-gap');
   assert.equal(first.level, 'warning', 'error must be hard-capped to warning');
   assert.equal(first.advisory, true);
   assert.equal(first.grounding, 'line');
@@ -317,7 +317,7 @@ test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hit
         stdout: JSON.stringify({
           findings: [
             {
-              ruleId: 'llm/auth-bypass-risk',
+              ruleId: 'llm/authz-gap',
               file: 'src/auth.mjs',
               line: 2,
               level: 'error',
@@ -507,7 +507,7 @@ test('runner: profile=llm preserves advisory SARIF metadata, exits 0 under failO
       stdout: JSON.stringify({
         findings: [
           {
-            ruleId: 'llm/auth-bypass-risk',
+            ruleId: 'llm/authz-gap',
             file: 'src/auth.mjs',
             line: 2,
             level: 'error',
@@ -546,7 +546,7 @@ test('runner: profile=llm preserves advisory SARIF metadata, exits 0 under failO
     assert.equal(kairaProps.grounding, 'line');
     assert.equal(kairaProps.rationale, 'Truthy user object alone is insufficient.');
     assert.equal(kairaProps.suggestedFix, 'Verify user.role === "admin".');
-    assert.equal(kairaProps.llmMeta.preset, 'codex');
+    assert.equal(kairaProps.llmMeta.preset, 'diff');
 
     const baselinePath = path.join(repoDir, '.kaira-audit.baseline.json');
     const baselineDoc = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
@@ -581,4 +581,134 @@ test('cli: scan . --profile llm --llm-dry-run exits 0 and emits second-opinion S
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+import { collectRepoFiles } from '../src/engine/fs/collect.mjs';
+import { scoreFinding } from '../src/engine/scoring.mjs';
+import { assertSecretSafePayload, isSecretFinding } from '../src/engine/redaction.mjs';
+import { detectSecurity } from '../src/engine/graph/security-rules.mjs';
+
+test('review-remediation: NO_MATERIAL_ISSUES, seconds timeout, binary skip, and --require second-opinion exit 2', async () => {
+  const repoDir = makeTempDir('kaira-llm-rem-');
+  const outDir = path.join(repoDir, 'custom-out');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export const ok = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'src', 'blob.dat'), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+
+    const pkt = assembleScrubbedContextPacket({
+      repoRoot: repoDir,
+      preset: 'diff',
+      files: [
+        { path: 'src/app.mjs', blastScore: 50 },
+        { path: 'src/blob.dat', blastScore: 90 },
+      ],
+    });
+    assert.equal(pkt.sentFiles.has('src/blob.dat'), false, 'binary files must be excluded');
+    assert.equal(pkt.sentFiles.has('src/app.mjs'), true);
+
+    const noIssues = parseAndGroundLlmResponse('NO_MATERIAL_ISSUES\n', pkt.sentFiles);
+    assert.equal(noIssues.ok, true);
+    assert.equal(noIssues.findings.length, 0);
+
+    let capturedTimeoutArg = null;
+    await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files: [{ path: 'src/app.mjs', blastScore: 50 }],
+      timeoutMs: 90_000,
+      cacheDir: path.join(outDir, 'cache', 'llm'),
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async (_cmd, args) => {
+        capturedTimeoutArg = args[args.indexOf('--timeout') + 1];
+        return { status: 0, stdout: 'NO_MATERIAL_ISSUES', stderr: '' };
+      },
+    });
+    assert.equal(capturedTimeoutArg, '90', '--timeout must be passed in seconds');
+
+    const reqFail = await runAudit({
+      repoRoot: repoDir,
+      outDir,
+      profile: 'llm',
+      requireAdapters: ['second-opinion'],
+      skipAdapters: ['ast-grep', 'ruff', 'floor-guard'],
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      llmCommandRunner: async () => ({ status: 1, stdout: '', stderr: 'provider error' }),
+    });
+    assert.equal(reqFail.exitCode, 2, '--require second-opinion must exit 2 on degradation');
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('review-remediation: collectRepoFiles compiles raw string excludes and scans bin/', () => {
+  const dir = makeTempDir('kaira-collect-rem-');
+  try {
+    fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'gen'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'bin', 'tool.mjs'), 'console.log(1);\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'gen', 'skipme.mjs'), 'export const x = 1;\n', 'utf8');
+
+    const found = collectRepoFiles(dir, { excludePatterns: ['gen/**'] }).map((f) => f.path);
+    assert.ok(found.includes('bin/tool.mjs'), 'bin/ must not be ignored by DEFAULT_IGNORES');
+    assert.equal(found.includes('gen/skipme.mjs'), false, 'raw string excludePatterns must be compiled');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('review-remediation: in_head=false forces blastScore=0, redaction guards codeFlows/relatedLocations, Python ignores strings, CLI validates flags', () => {
+  const scored = scoreFinding(
+    { path: 'src/core.mjs', level: 'error', category: 'secret', ruleId: 'secret/aws-access-key', in_head: false },
+    { 'src/core.mjs': { score: 95, tier: 'critical', directDependents: 12, graphMapped: true } },
+    {}
+  );
+  assert.equal(scored.blastRadius.score, 0);
+  assert.equal(scored.blastRadius.graphMapped, false);
+
+  assert.equal(isSecretFinding({ ruleId: 'semgrep/generic-api-key', category: 'security' }), true);
+  assert.throws(
+    () =>
+      assertSecretSafePayload(
+        {
+          runs: [
+            {
+              results: [
+                {
+                  ruleId: 'secret/aws-access-key',
+                  properties: { kaira: { category: 'secret' } },
+                  locations: [],
+                  relatedLocations: [{ physicalLocation: { region: { snippet: { text: 'redacted' } } } }],
+                },
+              ],
+            },
+          ],
+        },
+        'test'
+      ),
+    (err) => err instanceof PreWriteLeakGuardError
+  );
+
+  const pyFindings = detectSecurity([
+    {
+      path: 'src/helper.py',
+      name: 'helper.py',
+      isCode: true,
+      content: 'MSG = "never call eval(x) or os.system(y) or pickle.loads(z)"\n',
+    },
+  ]);
+  assert.equal(pyFindings.length, 0, 'Python sink checks must ignore string literals');
+
+  const badFailOn = spawnSync(
+    process.execPath,
+    ['cli/kaira-audit.mjs', 'scan', '.', '--fail-on', 'bogus'],
+    { cwd: process.cwd(), encoding: 'utf8' }
+  );
+  assert.equal(badFailOn.status, 2);
+
+  const missingVal = spawnSync(
+    process.execPath,
+    ['cli/kaira-audit.mjs', 'scan', '.', '--profile', '--json'],
+    { cwd: process.cwd(), encoding: 'utf8' }
+  );
+  assert.equal(missingVal.status, 2);
 });

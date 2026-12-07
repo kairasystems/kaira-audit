@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { writeFileAtomic } from './fs/atomic.mjs';
 import { assertSecretSafePayload } from './redaction.mjs';
 import { PRIORITY_MODEL, PRIORITY_TRANSPARENCY_LABEL } from './scoring.mjs';
 
@@ -29,12 +29,6 @@ function summarizeSarif(sarifLog) {
     }
   }
   return { total, errors, warnings, notes, suppressed };
-}
-
-async function writeAtomic(targetPath, content) {
-  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmpPath, content, 'utf8');
-  await rename(tmpPath, targetPath);
 }
 
 export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta = {} }) {
@@ -70,14 +64,13 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
   assertSecretSafePayload(manifest, 'manifest.json');
   const manifestText = JSON.stringify(manifest, null, 2) + '\n';
 
-  await mkdir(outDir, { recursive: true });
   const sarifPath = join(outDir, 'findings.sarif.json');
   const graphPath = join(outDir, 'graph.json');
   const manifestPath = join(outDir, 'manifest.json');
 
-  await writeAtomic(sarifPath, sarifText);
-  await writeAtomic(graphPath, graphText);
-  await writeAtomic(manifestPath, manifestText);
+  await writeFileAtomic(sarifPath, sarifText);
+  await writeFileAtomic(graphPath, graphText);
+  await writeFileAtomic(manifestPath, manifestText);
 
   return {
     outDir,
