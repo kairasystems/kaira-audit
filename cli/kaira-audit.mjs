@@ -1,9 +1,19 @@
 #!/usr/bin/env node
 
 import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ENGINE_VERSION, runDoctor } from '../src/engine/index.mjs';
+import {
+  DEFAULT_BASELINE_FILE,
+  ENGINE_VERSION,
+  PRIORITY_TRANSPARENCY_LABEL,
+  buildBaselineDocument,
+  getBaselineStatus,
+  loadBaseline,
+  runAudit,
+  runDoctor,
+  writeBaselineFile,
+} from '../src/engine/index.mjs';
 
 const KNOWN_COMMANDS = new Set(['scan', 'view', 'baseline', 'doctor']);
 const CLI_VERSION = ENGINE_VERSION;
@@ -22,9 +32,22 @@ export function formatHelp(command = null) {
   }
   if (command === 'scan') {
     return [
-      'Usage: kaira-audit scan [dir] [--profile fast|deep|forensics|llm] [--out <dir>]',
+      'Usage: kaira-audit scan [dir] [options]',
       '',
       'Run a deterministic, secret-safe audit and emit an immutable 3-file Audit Bundle.',
+      '',
+      'Options:',
+      '  --profile <fast|deep|forensics|llm>  Execution profile (default: fast)',
+      '  --out <dir>                          Output bundle directory (default: <dir>/.kaira-audit)',
+      '  --baseline <path>                    Explicit baseline (.kaira-audit.baseline.json or SARIF)',
+      '  --no-baseline                        Disable baseline comparison',
+      '  --update-baseline                    Ratchet-down .kaira-audit.baseline.json',
+      '  --waivers <path>                     Explicit waivers file path',
+      '  --fail-on <error|warning|note|none>  Policy fail threshold (default: error)',
+      '  --skip <adapter>                     Skip adapter (repeatable)',
+      '  --archetype <list>                   Comma-separated repo archetype override',
+      '  --base <ref>                         Git base ref for floor-guard diff',
+      '  --json                               Emit machine-readable JSON summary',
     ].join('\n');
   }
   if (command === 'view') {
@@ -36,7 +59,7 @@ export function formatHelp(command = null) {
   }
   if (command === 'baseline') {
     return [
-      'Usage: kaira-audit baseline <status|update|prune> [dir]',
+      'Usage: kaira-audit baseline <status|update|prune> [dir] [--baseline <path>] [--waivers <path>] [--json]',
       '',
       'Inspect or maintain .kaira-audit.baseline.json and .kaira-audit.waivers.json.',
     ].join('\n');
@@ -56,6 +79,69 @@ export function formatHelp(command = null) {
     '  -h, --help       Show usage information',
     '  -v, --version    Show version number',
   ].join('\n');
+}
+
+function parseScanArgs(rest) {
+  const opts = {
+    targetDir: '.',
+    profile: 'fast',
+    outDir: null,
+    baselinePath: null,
+    noBaseline: false,
+    updateBaseline: false,
+    waiversPath: null,
+    failOn: 'error',
+    skipAdapters: [],
+    archetypes: null,
+    baseRef: null,
+    json: false,
+  };
+  let positionalSeen = false;
+  for (let i = 0; i < rest.length; i++) {
+    const tok = rest[i];
+    if (tok === '--json') opts.json = true;
+    else if (tok === '--no-baseline') opts.noBaseline = true;
+    else if (tok === '--update-baseline') opts.updateBaseline = true;
+    else if (tok === '--profile' && rest[i + 1]) opts.profile = rest[++i];
+    else if (tok === '--out' && rest[i + 1]) opts.outDir = rest[++i];
+    else if (tok === '--baseline' && rest[i + 1]) opts.baselinePath = rest[++i];
+    else if (tok === '--waivers' && rest[i + 1]) opts.waiversPath = rest[++i];
+    else if (tok === '--fail-on' && rest[i + 1]) opts.failOn = rest[++i];
+    else if (tok === '--skip' && rest[i + 1]) opts.skipAdapters.push(...rest[++i].split(','));
+    else if (tok === '--archetype' && rest[i + 1]) opts.archetypes = rest[++i].split(',');
+    else if (tok === '--base' && rest[i + 1]) opts.baseRef = rest[++i];
+    else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
+    else if (!positionalSeen) {
+      opts.targetDir = tok;
+      positionalSeen = true;
+    } else {
+      return { kind: 'error', message: `Unexpected argument for scan: ${tok}` };
+    }
+  }
+  return { kind: 'command', command: 'scan', ...opts };
+}
+
+function parseBaselineArgs(rest) {
+  const action = rest[0];
+  if (!action || !['status', 'update', 'prune'].includes(action)) {
+    return { kind: 'error', message: `baseline requires subcommand <status|update|prune>` };
+  }
+  const opts = { targetDir: '.', baselinePath: null, waiversPath: null, json: false };
+  let positionalSeen = false;
+  for (let i = 1; i < rest.length; i++) {
+    const tok = rest[i];
+    if (tok === '--json') opts.json = true;
+    else if (tok === '--baseline' && rest[i + 1]) opts.baselinePath = rest[++i];
+    else if (tok === '--waivers' && rest[i + 1]) opts.waiversPath = rest[++i];
+    else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for baseline: ${tok}` };
+    else if (!positionalSeen) {
+      opts.targetDir = tok;
+      positionalSeen = true;
+    } else {
+      return { kind: 'error', message: `Unexpected argument for baseline: ${tok}` };
+    }
+  }
+  return { kind: 'command', command: 'baseline', action, ...opts };
 }
 
 export function parseCliArgs(argv) {
@@ -103,6 +189,8 @@ export function parseCliArgs(argv) {
     return { kind: 'command', command, targetDir, json };
   }
 
+  if (command === 'scan') return parseScanArgs(rest);
+  if (command === 'baseline') return parseBaselineArgs(rest);
   return { kind: 'command', command, rest };
 }
 
@@ -128,6 +216,23 @@ export function formatDoctorReport(report) {
   return lines.join('\n');
 }
 
+function formatScanSummary(result) {
+  const s = result.manifest.summary;
+  const lines = [
+    `kaira-audit scan (${result.exitCode === 0 ? 'PASS' : 'FAIL'}) — profile: ${result.manifest.profile}`,
+    `  priority: ${PRIORITY_TRANSPARENCY_LABEL}`,
+    `  bundle:   ${result.bundle.outDir}`,
+    `  findings: total=${s.total}, errors=${s.errors}, warnings=${s.warnings}, notes=${s.notes}, suppressed=${s.suppressed}`,
+  ];
+  if (result.baselineUpdated) {
+    lines.push('  baseline: updated (ratchet-down applied)');
+  }
+  for (const reason of result.policy.reasons) {
+    lines.push(`  policy:   ${reason}`);
+  }
+  return lines.join('\n');
+}
+
 export async function runCli(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
   const parsed = parseCliArgs(argv);
   if (parsed.kind === 'help') {
@@ -143,14 +248,110 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     return 2;
   }
 
-  if (parsed.command === 'doctor') {
-    const report = await runDoctor();
-    if (parsed.json) {
-      io.stdout.write(JSON.stringify(report, null, 2) + '\n');
-    } else {
-      io.stdout.write(formatDoctorReport(report) + '\n');
+  try {
+    if (parsed.command === 'doctor') {
+      const report = await runDoctor();
+      io.stdout.write(
+        parsed.json ? JSON.stringify(report, null, 2) + '\n' : formatDoctorReport(report) + '\n'
+      );
+      return report.exitCode;
     }
-    return report.exitCode;
+
+    if (parsed.command === 'scan') {
+      const result = await runAudit({
+        repoRoot: parsed.targetDir,
+        outDir: parsed.outDir || undefined,
+        profile: parsed.profile,
+        baselinePath: parsed.baselinePath || undefined,
+        noBaseline: parsed.noBaseline,
+        updateBaseline: parsed.updateBaseline,
+        waiversPath: parsed.waiversPath || undefined,
+        failOn: parsed.failOn,
+        skipAdapters: parsed.skipAdapters,
+        archetypes: parsed.archetypes || undefined,
+        baseRef: parsed.baseRef || undefined,
+        toolVersion: CLI_VERSION,
+      });
+      if (parsed.json) {
+        io.stdout.write(
+          JSON.stringify(
+            {
+              exitCode: result.exitCode,
+              outDir: result.bundle.outDir,
+              manifest: result.manifest,
+              policy: { reasons: result.policy.reasons },
+            },
+            null,
+            2
+          ) + '\n'
+        );
+      } else {
+        io.stdout.write(formatScanSummary(result) + '\n');
+      }
+      return result.exitCode;
+    }
+
+    if (parsed.command === 'baseline') {
+      const repoRoot = resolve(parsed.targetDir);
+      if (parsed.action === 'status') {
+        const status = await getBaselineStatus(repoRoot, {
+          baselinePath: parsed.baselinePath || undefined,
+          waiversPath: parsed.waiversPath || undefined,
+        });
+        io.stdout.write(
+          parsed.json
+            ? JSON.stringify(status, null, 2) + '\n'
+            : [
+                `kaira-audit baseline status (${status.exitCode === 0 ? 'OK' : 'EXPIRED WAIVERS'})`,
+                `  baseline: ${status.baselineExists ? `${status.baselineEntryCount} entries (${status.baselinePath})` : 'none'}`,
+                `  waivers:  ${status.activeWaiverCount} active, ${status.expiredWaiverCount} expired`,
+              ].join('\n') + '\n'
+        );
+        return status.exitCode;
+      }
+      if (parsed.action === 'update') {
+        const result = await runAudit({
+          repoRoot,
+          baselinePath: parsed.baselinePath || undefined,
+          waiversPath: parsed.waiversPath || undefined,
+          updateBaseline: true,
+          toolVersion: CLI_VERSION,
+        });
+        io.stdout.write(formatScanSummary(result) + '\n');
+        return result.exitCode;
+      }
+      if (parsed.action === 'prune') {
+        const existing = await loadBaseline(repoRoot, { baselinePath: parsed.baselinePath || undefined });
+        if (!existing) {
+          io.stdout.write('kaira-audit baseline prune: no baseline file found.\n');
+          return 0;
+        }
+        const result = await runAudit({
+          repoRoot,
+          baselinePath: parsed.baselinePath || undefined,
+          waiversPath: parsed.waiversPath || undefined,
+          toolVersion: CLI_VERSION,
+        });
+        const activeFps = new Set();
+        for (const run of result.sarifLog.runs) {
+          for (const r of run.results) {
+            if (r.partialFingerprints?.['kaira/v1']) activeFps.add(r.partialFingerprints['kaira/v1']);
+          }
+        }
+        const prunedEntries = existing.entries.filter((e) => activeFps.has(e.fingerprint));
+        const target = parsed.baselinePath ? resolve(repoRoot, parsed.baselinePath) : join(repoRoot, DEFAULT_BASELINE_FILE);
+        await writeBaselineFile(target, {
+          ...buildBaselineDocument([]),
+          entries: prunedEntries,
+        });
+        io.stdout.write(`kaira-audit baseline prune: kept ${prunedEntries.length}/${existing.entries.length} entries.\n`);
+        return 0;
+      }
+    }
+  } catch (err) {
+    const code = typeof err.exitCode === 'number' ? err.exitCode : 2;
+    io.stderr.write(`kaira-audit: ${err.message}\n`);
+    return code;
   }
 
   io.stderr.write(

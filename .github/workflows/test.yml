@@ -46,5 +46,7 @@ jobs:
             tests/numeric-fn-name.test.mjs \
             tests/offline-assets.test.mjs \
             tests/pascal-support.test.mjs \
+            tests/redaction-and-ratchet.test.mjs \
+            tests/scoring-and-bundle.test.mjs \
             tests/security-precision.test.mjs \
             tests/ui-canvas-polish.test.mjs

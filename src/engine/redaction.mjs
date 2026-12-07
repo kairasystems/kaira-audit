@@ -1,0 +1,324 @@
+import { isTestFile } from './graph/parsers.mjs';
+
+export const SAFE_LHS_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+const MAX_SNIPPET_CHARS = 160;
+
+export class PreWriteLeakGuardError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'PreWriteLeakGuardError';
+    this.exitCode = 2;
+  }
+}
+
+export const SECRET_PATTERNS = [
+  { id: 'aws-access-key', name: 'AWS Access Key ID', regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  {
+    id: 'github-token',
+    name: 'GitHub Personal Access Token',
+    regex: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})\b/g,
+  },
+  { id: 'stripe-key', name: 'Stripe API Key', regex: /\b(?:sk|rk)_(?:live|test)_[0-9a-zA-Z]{16,}\b/g },
+  {
+    id: 'private-key',
+    name: 'Private Key Block',
+    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g,
+  },
+  { id: 'google-api-key', name: 'Google API Key', regex: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { id: 'slack-token', name: 'Slack Token', regex: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g },
+  { id: 'openai-key', name: 'OpenAI API Key', regex: /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/g },
+];
+
+const PLACEHOLDER_RE = /(?:example|changeme|placeholder|your[_-]|xxxx|000000|123456|redacted|dummy|fake|test_only)/i;
+const SENSITIVE_LHS_RE = /(?:secret|token|api[_-]?key|password|passwd|private[_-]?key|auth[_-]?token|bearer|credential)/i;
+const GENERIC_ASSIGN_RE =
+  /(?:^|[\s,{])([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*[:=]\s*(['"])([A-Za-z0-9+/=_-]{20,})\2/g;
+
+function shannonEntropy(str) {
+  if (!str) return 0;
+  const freq = new Map();
+  for (const ch of str) {
+    freq.set(ch, (freq.get(ch) || 0) + 1);
+  }
+  let entropy = 0;
+  for (const count of freq.values()) {
+    const p = count / str.length;
+    entropy -= p * Math.log2(p);
+  }
+  return entropy;
+}
+
+function extractAssignmentLhs(line) {
+  const m = /(?:^|[\s,{])(?:export\s+)?(?:const|let|var)?\s*([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*[:=]/.exec(line);
+  if (m && SAFE_LHS_RE.test(m[1])) return m[1];
+  return null;
+}
+
+function resolveEnclosingSymbol(functions, lineNumber) {
+  if (!Array.isArray(functions) || functions.length === 0) return null;
+  let best = null;
+  for (const fn of functions) {
+    if (!fn || typeof fn.line !== 'number') continue;
+    const end = typeof fn.endLine === 'number' ? fn.endLine : fn.line;
+    if (lineNumber >= fn.line && lineNumber <= end) {
+      best = fn.name || null;
+    }
+  }
+  return best;
+}
+
+export function containsSecretPattern(text) {
+  if (typeof text !== 'string' || text.length === 0) return null;
+  for (const p of SECRET_PATTERNS) {
+    p.regex.lastIndex = 0;
+    if (p.regex.test(text)) {
+      p.regex.lastIndex = 0;
+      return p.id;
+    }
+  }
+  return null;
+}
+
+export function scrubString(text) {
+  if (typeof text !== 'string' || text.length === 0) return text;
+  let out = text;
+  for (const p of SECRET_PATTERNS) {
+    p.regex.lastIndex = 0;
+    out = out.replace(p.regex, `[REDACTED:${p.id}]`);
+  }
+  GENERIC_ASSIGN_RE.lastIndex = 0;
+  out = out.replace(GENERIC_ASSIGN_RE, (full, lhs, quote, val) => {
+    if (SENSITIVE_LHS_RE.test(lhs) && !PLACEHOLDER_RE.test(val) && shannonEntropy(val) >= 3.3) {
+      return full.replace(val, '[REDACTED:high-entropy-secret]');
+    }
+    return full;
+  });
+  return out;
+}
+
+export function scrubDeep(value) {
+  if (typeof value === 'string') return scrubString(value);
+  if (Array.isArray(value)) return value.map((item) => scrubDeep(item));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = scrubDeep(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function isSecretFinding(finding) {
+  if (!finding || typeof finding !== 'object') return false;
+  if (finding.category === 'secret') return true;
+  if (finding.properties && finding.properties.kaira && finding.properties.kaira.category === 'secret') return true;
+  if (typeof finding.ruleId === 'string' && finding.ruleId.startsWith('secret/')) return true;
+  return false;
+}
+
+export function formatRedactedSecretMessage(finding) {
+  const ruleName = finding.ruleName || finding.ruleId || 'secret';
+  const uri = finding.path || 'unknown';
+  const line = finding.line || 1;
+  if (finding.in_head === false && finding.commit_sha) {
+    return `Potential ${ruleName} detected in Git history ${uri} (commit ${finding.commit_sha.slice(0, 12)}, content redacted)`;
+  }
+  return `Potential ${ruleName} detected in ${uri}:${line} (content redacted)`;
+}
+
+export function redactFinding(finding) {
+  const secret = isSecretFinding(finding);
+  const safeLhs =
+    typeof finding.assignmentLhs === 'string' && SAFE_LHS_RE.test(finding.assignmentLhs)
+      ? finding.assignmentLhs
+      : null;
+
+  if (secret) {
+    const clean = {
+      ...finding,
+      category: 'secret',
+      in_head: finding.in_head !== undefined ? Boolean(finding.in_head) : true,
+      blob_oid: finding.blob_oid || null,
+      commit_sha: finding.commit_sha || null,
+      enclosingSymbol: finding.enclosingSymbol || null,
+      assignmentLhs: safeLhs,
+      message: formatRedactedSecretMessage(finding),
+      snippet: null,
+    };
+    delete clean.contextRegion;
+    delete clean.codeFlows;
+    delete clean.fixes;
+    delete clean.relatedLocations;
+    delete clean.rawMatch;
+    return clean;
+  }
+
+  let snippet = null;
+  if (typeof finding.snippet === 'string' && finding.snippet.trim().length > 0) {
+    const singleLine = finding.snippet.split(/\r?\n/)[0].trim();
+    const scrubbed = scrubString(singleLine);
+    snippet = scrubbed.length > MAX_SNIPPET_CHARS ? scrubbed.slice(0, MAX_SNIPPET_CHARS) : scrubbed;
+  }
+
+  return {
+    ...finding,
+    message: scrubString(finding.message || ''),
+    snippet,
+  };
+}
+
+function hasMixedSecretCharset(val) {
+  let classes = 0;
+  if (/[a-z]/.test(val)) classes += 1;
+  if (/[A-Z]/.test(val)) classes += 1;
+  if (/[0-9]/.test(val)) classes += 1;
+  if (/[+/=_]/.test(val)) classes += 1;
+  return classes >= 2 && !/^[a-z-]+$/.test(val);
+}
+
+export function scanWorkingTreeSecrets(files) {
+  const findings = [];
+  for (const file of files || []) {
+    if (!file || typeof file.content !== 'string' || !file.content) continue;
+    const filePath = String(file.path || '').replace(/\\/g, '/');
+    if (
+      filePath.startsWith('vendor/') ||
+      filePath.startsWith('.kaira-audit/') ||
+      filePath.startsWith('tests/fixtures/') ||
+      filePath === '.kaira-audit.baseline.json' ||
+      filePath === '.kaira-audit.waivers.json'
+    ) {
+      continue;
+    }
+
+    const lines = file.content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const lineNum = i + 1;
+      const lhs = extractAssignmentLhs(line);
+      const enclosingSymbol = resolveEnclosingSymbol(file.functions, lineNum);
+      let matchedOnLine = false;
+
+      for (const pattern of SECRET_PATTERNS) {
+        pattern.regex.lastIndex = 0;
+        const m = pattern.regex.exec(line);
+        if (m) {
+          if (pattern.id === 'private-key' && /placeholder\s*[:=]/i.test(line)) {
+            pattern.regex.lastIndex = 0;
+            continue;
+          }
+          matchedOnLine = true;
+          findings.push(
+            redactFinding({
+              adapterId: 'secrets',
+              ruleId: `secret/${pattern.id}`,
+              ruleName: pattern.name,
+              category: 'secret',
+              level: 'error',
+              path: filePath,
+              line: lineNum,
+              column: m.index + 1,
+              in_head: true,
+              blob_oid: null,
+              commit_sha: null,
+              enclosingSymbol,
+              assignmentLhs: lhs,
+              snippet: null,
+            })
+          );
+        }
+        pattern.regex.lastIndex = 0;
+      }
+
+      if (!matchedOnLine && !isTestFile(filePath)) {
+        GENERIC_ASSIGN_RE.lastIndex = 0;
+        let gm;
+        while ((gm = GENERIC_ASSIGN_RE.exec(line)) !== null) {
+          const [, assignLhs, , val] = gm;
+          if (
+            SENSITIVE_LHS_RE.test(assignLhs) &&
+            !PLACEHOLDER_RE.test(val) &&
+            hasMixedSecretCharset(val) &&
+            shannonEntropy(val) >= 3.3
+          ) {
+            findings.push(
+              redactFinding({
+                adapterId: 'secrets',
+                ruleId: 'secret/high-entropy-assignment',
+                ruleName: 'High-Entropy Secret Assignment',
+                category: 'secret',
+                level: 'error',
+                path: filePath,
+                line: lineNum,
+                column: gm.index + 1,
+                in_head: true,
+                blob_oid: null,
+                commit_sha: null,
+                enclosingSymbol,
+                assignmentLhs: SAFE_LHS_RE.test(assignLhs) ? assignLhs : null,
+                snippet: null,
+              })
+            );
+          }
+        }
+        GENERIC_ASSIGN_RE.lastIndex = 0;
+      }
+    }
+  }
+  return findings;
+}
+
+function walkAssertNoRawSecrets(value, pathLabel, contextLabel) {
+  if (typeof value === 'string') {
+    const hit = containsSecretPattern(value);
+    if (hit) {
+      throw new PreWriteLeakGuardError(
+        `Pre-write leak guard aborted ${contextLabel}: unredacted secret pattern (${hit}) detected at ${pathLabel}`
+      );
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      walkAssertNoRawSecrets(value[i], `${pathLabel}[${i}]`, contextLabel);
+    }
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      walkAssertNoRawSecrets(v, `${pathLabel}.${k}`, contextLabel);
+    }
+  }
+}
+
+export function assertSecretSafePayload(payload, contextLabel = 'artifact') {
+  if (payload && Array.isArray(payload.runs)) {
+    for (let r = 0; r < payload.runs.length; r++) {
+      const results = payload.runs[r]?.results || [];
+      for (let i = 0; i < results.length; i++) {
+        const res = results[i];
+        const isSecret =
+          res?.properties?.kaira?.category === 'secret' ||
+          (typeof res?.ruleId === 'string' && res.ruleId.startsWith('secret/'));
+        if (!isSecret) continue;
+
+        if (Array.isArray(res.fixes) && res.fixes.length > 0) {
+          throw new PreWriteLeakGuardError(
+            `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] contains fixes`
+          );
+        }
+        for (const loc of res.locations || []) {
+          const pl = loc?.physicalLocation;
+          if (pl?.region?.snippet || pl?.contextRegion) {
+            throw new PreWriteLeakGuardError(
+              `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] retains region snippet or contextRegion`
+            );
+          }
+        }
+      }
+    }
+  }
+
+  walkAssertNoRawSecrets(payload, '$', contextLabel);
+}

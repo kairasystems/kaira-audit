@@ -37,3 +37,37 @@ export {
   analyzeRepository,
 } from './graph/analyzer.mjs';
 export { graphAstAdapter } from './adapters/graph-ast.mjs';
+export { floorGuardAdapter } from './adapters/floor-guard.mjs';
+export {
+  PreWriteLeakGuardError,
+  SECRET_PATTERNS,
+  containsSecretPattern,
+  scrubString,
+  scrubDeep,
+  isSecretFinding,
+  redactFinding,
+  scanWorkingTreeSecrets,
+  assertSecretSafePayload,
+} from './redaction.mjs';
+export { computeKairaFingerprint, assignFingerprints, normalizeWhitespace } from './fingerprints.mjs';
+export {
+  PRIORITY_MODEL,
+  PRIORITY_TRANSPARENCY_LABEL,
+  detectExposureCues,
+  scoreFinding,
+} from './scoring.mjs';
+export { SARIF_SCHEMA, SARIF_VERSION, buildSarifLog } from './sarif.mjs';
+export { BUNDLE_SCHEMA_VERSION, writeAuditBundle } from './bundle.mjs';
+export {
+  DEFAULT_BASELINE_FILE,
+  DEFAULT_WAIVERS_FILE,
+  BaselineConfigError,
+  loadBaseline,
+  loadWaivers,
+  applyBaselineAndWaivers,
+  evaluatePolicy,
+  buildBaselineDocument,
+  writeBaselineFile,
+  getBaselineStatus,
+} from './ratchet.mjs';
+export { buildScrubbedEnv, runExternalCommand, runAudit } from './runner.mjs';

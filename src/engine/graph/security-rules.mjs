@@ -27,6 +27,18 @@ function hasReactImport(content) {
   );
 }
 
+function stripLiterals(stripped, isPy) {
+  if (isPy) {
+    return stripped.replace(/("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')/g, (m) =>
+      m.replace(/[^\n]/g, ' ')
+    );
+  }
+  return stripped.replace(
+    /(`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/(?:\\.|[^/\\\n])+\/[gimsuy]*)/g,
+    (m) => m.replace(/[^\n]/g, ' ')
+  );
+}
+
 export function detectSecurity(files, archetypeInfo = null) {
   const findings = [];
 
@@ -39,12 +51,15 @@ export function detectSecurity(files, archetypeInfo = null) {
     const isCli = fileArchetypes.includes('cli') || isCliOrScriptPath(filePath, f.content);
     const isTestOrFixture = isNonProdOrTest(filePath);
     const isPy = /\.(py|pyw)$/i.test(filePath);
+    const codeOnly = stripLiterals(stripped, isPy);
+    const codeOnlyLines = codeOnly.split('\n');
 
-    // 1. SQL Injection (code files only)
+    // 1. SQL Injection (production code files only)
     const hasSqlConcat =
-      /\b(?:query|execute|raw)\s*\(\s*['"`][^'"`]*['"`]\s*\+/.test(stripped) ||
-      /\b(?:query|execute|raw)\s*\(\s*`[^`]*\$\{[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*`/i.test(stripped) ||
-      /\b(?:query|execute|raw)\s*\(\s*`[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{/i.test(stripped);
+      !isTestOrFixture &&
+      (/\b(?:query|execute|raw)\s*\(\s*['"`][^'"`]*['"`]\s*\+/.test(stripped) ||
+        /\b(?:query|execute|raw)\s*\(\s*`[^`]*\$\{[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*`/i.test(stripped) ||
+        /\b(?:query|execute|raw)\s*\(\s*`[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{/i.test(stripped));
     if (hasSqlConcat) {
       findings.push({
         ruleId: 'graph-ast/sql-injection',
@@ -60,8 +75,8 @@ export function detectSecurity(files, archetypeInfo = null) {
 
     // 2. XSS sink (non-test/fixture code files)
     if (!isTestOrFixture) {
-      const hasInnerHtml = /\binnerHTML\s*=/.test(stripped);
-      const hasDangerousHtml = /\bdangerouslySetInnerHTML\b/.test(stripped);
+      const hasInnerHtml = /\binnerHTML\s*=/.test(codeOnly);
+      const hasDangerousHtml = /\bdangerouslySetInnerHTML\b/.test(codeOnly);
       let isStaticDangerousHtml = false;
       if (!hasInnerHtml && hasDangerousHtml) {
         const htmlRe = /dangerouslySetInnerHTML\s*[:=]\s*\{\{?\s*__html\s*:\s*([^}]+)\}/g;
@@ -83,36 +98,36 @@ export function detectSecurity(files, archetypeInfo = null) {
           title: 'XSS Vulnerability',
           file: f.name || filePath.split('/').pop(),
           path: filePath,
-          line: findLineNumber(lines, /\b(?:innerHTML\s*=|dangerouslySetInnerHTML)\b/),
+          line: findLineNumber(codeOnlyLines, /\b(?:innerHTML\s*=|dangerouslySetInnerHTML)\b/),
           desc: 'Direct HTML injection sink detected. Sanitize untrusted input before rendering.',
           category: 'security',
         });
       }
     }
 
-    // 3. Dynamic eval() (word-boundary, comment-stripped)
-    if (!isPy && /\beval\s*\(/.test(stripped)) {
+    // 3. Dynamic eval() (word-boundary, comment/literal-stripped, production code)
+    if (!isPy && !isTestOrFixture && /\beval\s*\(/.test(codeOnly)) {
       findings.push({
         ruleId: 'graph-ast/dynamic-eval',
         severity: 'medium',
         title: 'Dynamic Code Execution',
         file: f.name || filePath.split('/').pop(),
         path: filePath,
-        line: findLineNumber(lines, /\beval\s*\(/),
+        line: findLineNumber(codeOnlyLines, /\beval\s*\(/),
         desc: 'eval() executes arbitrary code. Avoid dynamic evaluation.',
         category: 'security',
       });
     }
 
-    // 4. Function constructor (word-boundary)
-    if (!isPy && /\b(?:new\s+)?Function\s*\(/.test(stripped)) {
+    // 4. Function constructor (word-boundary, comment/literal-stripped, production code)
+    if (!isPy && !isTestOrFixture && /\b(?:new\s+)?Function\s*\(/.test(codeOnly)) {
       findings.push({
         ruleId: 'graph-ast/function-constructor',
         severity: 'medium',
         title: 'Function Constructor',
         file: f.name || filePath.split('/').pop(),
         path: filePath,
-        line: findLineNumber(lines, /\b(?:new\s+)?Function\s*\(/),
+        line: findLineNumber(codeOnlyLines, /\b(?:new\s+)?Function\s*\(/),
         desc: 'Function constructor executes arbitrary code like eval().',
         category: 'security',
       });
@@ -122,9 +137,9 @@ export function detectSecurity(files, archetypeInfo = null) {
     if (!isPy && !isTestOrFixture) {
       const hasShellExec =
         /\bimport\s*\{[^}]*\bexec(?:Sync)?\b[^}]*\}\s*from\s*['"](?:node:)?child_process['"]/.test(stripped) ||
-        /\b(?:child_process|cp)\s*\.\s*exec(?:Sync)?\s*\(/.test(stripped) ||
-        /\bexecSync\s*\(/.test(stripped) ||
-        /\bshell\s*:\s*true\b/.test(stripped);
+        /\b(?:child_process|cp)\s*\.\s*exec(?:Sync)?\s*\(/.test(codeOnly) ||
+        /\bexecSync\s*\(/.test(codeOnly) ||
+        /\bshell\s*:\s*true\b/.test(codeOnly);
       if (hasShellExec) {
         findings.push({
           ruleId: 'graph-ast/shell-command-exec',
