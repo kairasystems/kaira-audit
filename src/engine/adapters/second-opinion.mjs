@@ -181,6 +181,10 @@ function parseDiffHunksByFile(rawDiffText) {
         relPath = ln.slice(6).trim().replace(/\\/g, '/');
         break;
       }
+      if (ln.startsWith('+++ "b/') && ln.endsWith('"')) {
+        relPath = ln.slice(7, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\').replace(/\\/g, '/');
+        break;
+      }
     }
     if (!relPath || relPath === '/dev/null' || isPreSendDeniedPath(relPath)) continue;
     const hunkLines = [];
@@ -201,15 +205,35 @@ function parseDiffHunksByFile(rawDiffText) {
 function extractHunkLineRanges(diffText) {
   const ranges = [];
   if (typeof diffText !== 'string' || !diffText) return ranges;
-  const re = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm;
-  let m;
-  while ((m = re.exec(diffText)) !== null) {
-    const start = Number(m[1]);
-    const count = m[2] !== undefined ? Number(m[2]) : 1;
-    if (Number.isInteger(start) && start >= 1 && count > 0) {
-      ranges.push([start, start + count - 1]);
+  const lines = diffText.split(/\r?\n/);
+  const headerRe = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+  let rangeStart = null;
+  let curLine = null;
+  const flush = () => {
+    if (rangeStart !== null && curLine !== null && curLine > rangeStart) {
+      ranges.push([rangeStart, curLine - 1]);
+    }
+    rangeStart = null;
+    curLine = null;
+  };
+  for (const ln of lines) {
+    const m = headerRe.exec(ln);
+    if (m) {
+      flush();
+      const start = Number(m[1]);
+      const count = m[2] !== undefined ? Number(m[2]) : 1;
+      if (Number.isInteger(start) && start >= 1 && count > 0) {
+        rangeStart = start;
+        curLine = start;
+      }
+      continue;
+    }
+    if (curLine === null) continue;
+    if (ln.startsWith('+') || ln.startsWith(' ')) {
+      curLine += 1;
     }
   }
+  flush();
   return ranges;
 }
 
