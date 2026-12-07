@@ -33,6 +33,7 @@ jobs:
       - name: Run active test suite
         run: |
           node --test \
+            tests/adapters-external.test.mjs \
             tests/advertised-extensions.test.mjs \
             tests/cli-kaira-audit.test.mjs \
             tests/codeflow-golden.test.mjs \
@@ -46,6 +47,7 @@ jobs:
             tests/offline-assets.test.mjs \
             tests/pascal-support.test.mjs \
             tests/redaction-and-ratchet.test.mjs \
+            tests/runner-profiles.test.mjs \
             tests/scoring-and-bundle.test.mjs \
             tests/security-precision.test.mjs \
             tests/ui-canvas-polish.test.mjs \

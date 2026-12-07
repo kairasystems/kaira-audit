@@ -92,7 +92,9 @@ function parseScanArgs(rest) {
     updateBaseline: false,
     waiversPath: null,
     failOn: 'error',
+    withAdapters: [],
     skipAdapters: [],
+    requireAdapters: [],
     archetypes: null,
     baseRef: null,
     json: false,
@@ -108,7 +110,9 @@ function parseScanArgs(rest) {
     else if (tok === '--baseline' && rest[i + 1]) opts.baselinePath = rest[++i];
     else if (tok === '--waivers' && rest[i + 1]) opts.waiversPath = rest[++i];
     else if (tok === '--fail-on' && rest[i + 1]) opts.failOn = rest[++i];
+    else if (tok === '--with' && rest[i + 1]) opts.withAdapters.push(...rest[++i].split(','));
     else if (tok === '--skip' && rest[i + 1]) opts.skipAdapters.push(...rest[++i].split(','));
+    else if (tok === '--require' && rest[i + 1]) opts.requireAdapters.push(...rest[++i].split(','));
     else if (tok === '--archetype' && rest[i + 1]) opts.archetypes = rest[++i].split(',');
     else if (tok === '--base' && rest[i + 1]) opts.baseRef = rest[++i];
     else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
@@ -293,7 +297,9 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         updateBaseline: parsed.updateBaseline,
         waiversPath: parsed.waiversPath || undefined,
         failOn: parsed.failOn,
+        withAdapters: parsed.withAdapters,
         skipAdapters: parsed.skipAdapters,
+        requireAdapters: parsed.requireAdapters,
         archetypes: parsed.archetypes || undefined,
         baseRef: parsed.baseRef || undefined,
         toolVersion: CLI_VERSION,

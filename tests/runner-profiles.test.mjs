@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import test from 'node:test';
+import { runAudit, selectAdapters } from '../src/engine/index.mjs';
+
+const execFileAsync = promisify(execFile);
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(__dirname, '..');
+const cliPath = join(repoRoot, 'cli', 'kaira-audit.mjs');
+
+test('selectAdapters resolves fast/deep profiles, --with/--skip/--require, and rejects unknown adapters', () => {
+  const fast = selectAdapters({ profile: 'fast' });
+  assert.ok(fast.selected.includes('graph-ast'));
+  assert.ok(fast.selected.includes('ast-grep'));
+  assert.ok(fast.selected.includes('ruff'));
+  assert.equal(fast.selected.includes('mypy'), false);
+
+  const deep = selectAdapters({ profile: 'deep', skipAdapters: ['semgrep'] });
+  assert.ok(deep.selected.includes('mypy'));
+  assert.ok(deep.selected.includes('clippy'));
+  assert.ok(deep.selected.includes('osv-scanner'));
+  assert.equal(deep.selected.includes('semgrep'), false);
+
+  const withMypy = selectAdapters({ profile: 'fast', withAdapters: ['mypy'], requireAdapters: ['ast-grep'] });
+  assert.ok(withMypy.selected.includes('mypy'));
+  assert.ok(withMypy.required.has('ast-grep'));
+
+  assert.throws(
+    () => selectAdapters({ profile: 'fast', requireAdapters: ['nonexistent-tool'] }),
+    (err) => err.exitCode === 2
+  );
+});
+
+test('missing eligible optional binary logs SARIF note and exits 0, while --require <missing> exits 2', async (t) => {
+  const pyRepo = await mkdtemp(join(tmpdir(), 'kaira-py-missing-'));
+  t.after(() => rm(pyRepo, { recursive: true, force: true }));
+  await mkdir(join(pyRepo, 'app'), { recursive: true });
+  await writeFile(join(pyRepo, 'pyproject.toml'), '[project]\nname = "demo"\n');
+  await writeFile(join(pyRepo, 'app', 'main.py'), 'def add(a, b):\n    return a + b\n');
+
+  const outOptional = join(pyRepo, 'out-opt');
+  const optRes = await runAudit({
+    repoRoot: pyRepo,
+    outDir: outOptional,
+    profile: 'fast',
+    pathEnv: '',
+  });
+  assert.equal(optRes.exitCode, 0);
+  const ruffRun = optRes.sarifLog.runs.find((r) => r.tool.driver.properties.kaira.adapterId === 'ruff');
+  assert.ok(ruffRun, 'expected ruff SARIF run with missing-binary note');
+  assert.equal(ruffRun.invocations[0].toolExecutionNotifications[0].level, 'note');
+
+  const outRequired = join(pyRepo, 'out-req');
+  const reqRes = await runAudit({
+    repoRoot: pyRepo,
+    outDir: outRequired,
+    profile: 'fast',
+    requireAdapters: ['ruff'],
+    pathEnv: '',
+  });
+  assert.equal(reqRes.exitCode, 2);
+  const reqRuffRun = reqRes.sarifLog.runs.find((r) => r.tool.driver.properties.kaira.adapterId === 'ruff');
+  assert.equal(reqRuffRun.invocations[0].executionSuccessful, false);
+});
+
+test('timeout on required external adapter exits 2 and external findings pass through central redaction gate', async (t) => {
+  const pyRepo = await mkdtemp(join(tmpdir(), 'kaira-py-timeout-'));
+  t.after(() => rm(pyRepo, { recursive: true, force: true }));
+  await writeFile(join(pyRepo, 'pyproject.toml'), '[project]\nname = "demo"\n');
+  await writeFile(join(pyRepo, 'main.py'), 'x = 1\n');
+
+  const timedOut = await runAudit({
+    repoRoot: pyRepo,
+    outDir: join(pyRepo, 'out-to'),
+    profile: 'fast',
+    requireAdapters: ['ruff'],
+    binaryFinder: (bin) => (bin === 'ruff' ? '/fake/ruff' : null),
+    commandRunner: async () => ({ exitCode: 1, stdout: '', stderr: 'timed out', timedOut: true }),
+  });
+  assert.equal(timedOut.exitCode, 2);
+
+  const leaked = 'AKIA' + 'IOSFODNN7EXAMPLE';
+  const scrubbed = await runAudit({
+    repoRoot: pyRepo,
+    outDir: join(pyRepo, 'out-scrub'),
+    profile: 'fast',
+    binaryFinder: (bin) => (bin === 'ruff' ? '/fake/ruff' : null),
+    commandRunner: async () => ({
+      exitCode: 1,
+      stdout: JSON.stringify([{ code: 'F401', message: `unused ${leaked}`, filename: 'main.py', location: { row: 1, column: 1 } }]),
+      stderr: '',
+      timedOut: false,
+    }),
+  });
+  const sarifText = JSON.stringify(scrubbed.sarifLog);
+  assert.equal(sarifText.includes(leaked), false, 'external adapter output must be scrubbed by central redaction gate');
+  assert.match(sarifText, /\[REDACTED:aws-access-key\]/);
+});
+
+test('live CLI kaira-audit scan . --profile fast --require ast-grep exits 0 and emits dedicated ast-grep SARIF run', async (t) => {
+  const outDir = await mkdtemp(join(tmpdir(), 'kaira-live-sg-'));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    [cliPath, 'scan', '.', '--profile', 'fast', '--require', 'ast-grep', '--out', outDir],
+    { cwd: repoRoot }
+  );
+  assert.match(stdout, /kaira-audit scan \(PASS\)/);
+
+  const sarif = JSON.parse(await readFile(join(outDir, 'findings.sarif.json'), 'utf8'));
+  const sgRun = sarif.runs.find((r) => r.tool.driver.properties.kaira.adapterId === 'ast-grep');
+  assert.ok(sgRun, 'expected dedicated ast-grep SARIF run');
+  assert.equal(sgRun.invocations[0].executionSuccessful, true);
+  assert.equal(sgRun.results.length, 0);
+});

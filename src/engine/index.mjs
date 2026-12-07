@@ -70,4 +70,11 @@ export {
   writeBaselineFile,
   getBaselineStatus,
 } from './ratchet.mjs';
-export { buildScrubbedEnv, runExternalCommand, runAudit } from './runner.mjs';
+export { DEFAULT_CONFIG_FILE, ConfigValidationError, loadRepoConfig } from './config.mjs';
+export {
+  EXTERNAL_ADAPTERS,
+  buildScrubbedEnv,
+  runExternalCommand,
+  selectAdapters,
+  runAudit,
+} from './runner.mjs';
