@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
 
+import { toRepoPosix } from './shared.mjs';
+
 export const clippyAdapter = {
   id: 'clippy',
   kind: 'external',
@@ -19,7 +21,7 @@ export const clippyAdapter = {
       okExitCodes: [0, 101],
     };
   },
-  normalize(stdout) {
+  normalize(stdout, _stderr, context = {}) {
     if (!stdout || !stdout.trim()) return [];
     const findings = [];
     for (const rawLine of stdout.split(/\r?\n/)) {
@@ -42,7 +44,7 @@ export const clippyAdapter = {
         ruleId: `clippy/${msg.code?.code || 'diagnostic'}`,
         level,
         category: 'quality',
-        path: String(span.file_name).replace(/\\/g, '/'),
+        path: toRepoPosix(span.file_name, context.repoRoot),
         line: span.line_start || 1,
         column: span.column_start || 1,
         message: msg.message || 'clippy diagnostic',

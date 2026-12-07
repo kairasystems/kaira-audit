@@ -32,8 +32,8 @@ export const semgrepAdapter = {
     let parsed;
     try {
       parsed = JSON.parse(stdout);
-    } catch {
-      return [];
+    } catch (err) {
+      throw new Error(`Malformed JSON output from semgrep: ${err.message}`);
     }
     return (parsed.results || []).map((item) => {
       const sev = String(item?.extra?.severity || 'WARNING').toUpperCase();

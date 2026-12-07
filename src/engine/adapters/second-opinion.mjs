@@ -204,13 +204,35 @@ export function assembleScrubbedContextPacket({
   let usedBytes = Buffer.byteLength(headerText, 'utf8');
   const sentFiles = new Map();
 
+  let realRepoRoot = path.resolve(repoRoot || '.');
+  try {
+    realRepoRoot = fs.realpathSync(realRepoRoot);
+  } catch (err) {
+    void err;
+  }
+
   for (const item of candidates) {
     if (sentFiles.size >= effectiveTopK) break;
     const absPath = path.join(repoRoot, item.path);
-    if (!fs.existsSync(absPath)) continue;
+    let lst;
+    try {
+      lst = fs.lstatSync(absPath);
+    } catch (err) {
+      void err;
+      continue;
+    }
+    if (!lst.isFile() || lst.isSymbolicLink()) continue;
+    let realFile;
+    try {
+      realFile = fs.realpathSync(absPath);
+    } catch (err) {
+      void err;
+      continue;
+    }
+    if (realFile !== realRepoRoot && !realFile.startsWith(realRepoRoot + path.sep)) continue;
     let rawBuf;
     try {
-      rawBuf = fs.readFileSync(absPath);
+      rawBuf = fs.readFileSync(realFile);
     } catch (err) {
       void err;
       continue;
@@ -462,30 +484,35 @@ export async function runSecondOpinionAdapter({
 
   const cacheKey = computeLlmCacheKey({
     preset: effectivePreset,
+    effort: effort || null,
+    minConfidence,
     promptTemplateHash: PROMPT_TEMPLATE_HASH,
     contextPacketHash: packet.hash,
   });
 
+  const effectiveCacheDir = cacheDir || path.join(repoRoot, '.kaira-audit', 'cache', 'llm');
+
   if (dryRun) {
+    const dryCached = !noCache ? readLlmCache(effectiveCacheDir, cacheKey, { ttlDays: cacheTtlDays }) : null;
     return {
       tool: SECOND_OPINION_TOOL_ID,
       status: 'ok',
       dryRun: true,
-      cached: false,
+      cached: Boolean(dryCached),
       findings: [],
       warnings: [],
       llmMeta: {
         preset: effectivePreset,
+        effort: effort || 'medium',
         scopeMode: packet.scopeMode,
         packetBytes: packet.bytes,
         sentFileCount: packet.sentFiles.size,
         cacheKey,
-        cacheHit: false,
+        cacheHit: Boolean(dryCached),
       },
     };
   }
 
-  const effectiveCacheDir = cacheDir || path.join(repoRoot, '.kaira-audit', 'cache', 'llm');
   if (!noCache) {
     const cached = readLlmCache(effectiveCacheDir, cacheKey, { ttlDays: cacheTtlDays });
     if (cached && Array.isArray(cached.findings)) {
@@ -517,10 +544,11 @@ export async function runSecondOpinionAdapter({
     };
   }
 
-  const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaira-llm-iso-'));
-  const promptFile = path.join(isolatedDir, 'prompt.txt');
   const fullPrompt = `${PROMPT_TEMPLATE_V1}\n\n${packet.text}`;
   assertSecretSafePayload(fullPrompt, 'second-opinion-prompt-file');
+
+  const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaira-llm-iso-'));
+  const promptFile = path.join(isolatedDir, 'prompt.txt');
 
   try {
     fs.writeFileSync(promptFile, fullPrompt, { encoding: 'utf8', mode: 0o600 });
@@ -573,6 +601,7 @@ export async function runSecondOpinionAdapter({
 
     const llmMeta = {
       preset: effectivePreset,
+      effort: effort || 'medium',
       scopeMode: packet.scopeMode,
       packetBytes: packet.bytes,
       sentFileCount: packet.sentFiles.size,
@@ -581,10 +610,12 @@ export async function runSecondOpinionAdapter({
       cacheHit: false,
     };
 
-    writeLlmCache(effectiveCacheDir, cacheKey, {
-      findings: parsed.findings,
-      llmMeta,
-    });
+    if (!noCache) {
+      writeLlmCache(effectiveCacheDir, cacheKey, {
+        findings: parsed.findings,
+        llmMeta,
+      });
+    }
 
     return {
       tool: SECOND_OPINION_TOOL_ID,

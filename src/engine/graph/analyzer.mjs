@@ -106,9 +106,16 @@ function resolveImportSpecifier(fromPath, spec, lookup) {
   if (!spec || typeof spec !== 'string') return null;
   if (spec.startsWith('.')) {
     const fromDir = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/')) : '';
-    const cleaned = spec.startsWith('./') || spec.startsWith('../')
-      ? spec
-      : spec.replace(/^\.+/, (dots) => '../'.repeat(Math.max(0, dots.length - 1)) + './').replace(/\./g, '/');
+    let cleaned = spec;
+    if (!spec.startsWith('./') && !spec.startsWith('../')) {
+      const m = /^(\.+)(.*)$/.exec(spec);
+      if (m) {
+        const dots = m[1];
+        const tail = m[2].replace(/\./g, '/');
+        const prefix = dots.length > 1 ? '../'.repeat(dots.length - 1) : './';
+        cleaned = `${prefix}${tail}`;
+      }
+    }
     const resolved = posix.normalize(fromDir ? `${fromDir}/${cleaned}` : cleaned).replace(/^\/+/, '');
     const lower = resolved.toLowerCase();
     if (lookup.exact.has(lower)) return lookup.exact.get(lower);

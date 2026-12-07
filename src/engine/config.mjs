@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 export const DEFAULT_CONFIG_FILE = '.kaira-audit.json';
 
@@ -95,10 +95,27 @@ export async function loadRepoConfig(repoRoot, options = {}) {
           throw new ConfigValidationError(`Invalid adapters.${id}.timeoutMs in ${filePath}`);
         }
       }
+      let validatedConfigPath;
+      if (entry.configPath !== undefined) {
+        if (typeof entry.configPath !== 'string' || !entry.configPath.trim()) {
+          throw new ConfigValidationError(`Invalid adapters.${id}.configPath in ${filePath}: expected non-empty string`);
+        }
+        const cp = entry.configPath.trim();
+        if (cp.startsWith('-') || isAbsolute(cp)) {
+          throw new ConfigValidationError(`Invalid adapters.${id}.configPath "${cp}": must be a safe repo-relative path`);
+        }
+        const absRoot = resolve(repoRoot);
+        const absCfg = resolve(absRoot, cp);
+        const relCfg = relative(absRoot, absCfg);
+        if (!relCfg || relCfg.startsWith('..') || isAbsolute(relCfg)) {
+          throw new ConfigValidationError(`Invalid adapters.${id}.configPath "${cp}": path escapes repository root`);
+        }
+        validatedConfigPath = cp;
+      }
       adapters[id] = {
         enabled: entry.enabled !== undefined ? Boolean(entry.enabled) : undefined,
         timeoutMs: entry.timeoutMs,
-        configPath: typeof entry.configPath === 'string' ? entry.configPath : undefined,
+        configPath: validatedConfigPath,
       };
     }
   }

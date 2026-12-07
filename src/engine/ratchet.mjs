@@ -183,11 +183,21 @@ export function applyBaselineAndWaivers(findings, options = {}) {
         ]
       : [];
 
+    const expiredWaiver =
+      !active && expired.length > 0
+        ? {
+            owner: expired[0].owner,
+            expires: expired[0].expires,
+            reason: expired[0].reason,
+          }
+        : null;
+
     return {
       ...finding,
       baselineState,
       suppressed: Boolean(active),
       suppressions,
+      ...(expiredWaiver ? { expiredWaiver } : {}),
     };
   });
 

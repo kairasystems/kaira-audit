@@ -123,9 +123,14 @@ export function selectAdapters({
   }
 
   const { with: cfgWith = [], skip: cfgSkip = [], require: cfgRequire = [] } = cfg;
-  const allWith = [...cfgWith, ...(withAdapters || [])];
-  const allSkip = [...cfgSkip, ...(skipAdapters || [])];
-  const allRequire = [...cfgRequire, ...(requireAdapters || [])];
+  const cliWith = withAdapters || [];
+  const cliSkip = skipAdapters || [];
+  const cliRequire = requireAdapters || [];
+
+  const allWith = [...cfgWith, ...cliWith];
+  const allRequire = [...cfgRequire, ...cliRequire];
+  const requiredSet = new Set(allRequire);
+  const cliRequireSet = new Set(cliRequire);
 
   for (const id of [...allWith, ...allRequire]) {
     if (!ALL_KNOWN_ADAPTER_IDS.has(id)) {
@@ -133,13 +138,22 @@ export function selectAdapters({
     }
     selected.add(id);
   }
-  for (const id of allSkip) {
+  for (const id of cfgSkip) {
+    if (!requiredSet.has(id)) {
+      selected.delete(id);
+    }
+  }
+  for (const id of cliSkip) {
+    if (cliRequireSet.has(id)) {
+      throw new ConfigValidationError(`Conflicting CLI flags: --skip ${id} cannot be combined with --require ${id}`);
+    }
     selected.delete(id);
+    requiredSet.delete(id);
   }
 
   return {
     selected: Array.from(selected),
-    required: new Set(allRequire),
+    required: requiredSet,
   };
 }
 
@@ -395,7 +409,11 @@ export async function runAudit(options = {}) {
     });
 
     const okCodes = cmd.okExitCodes || [0, 1];
-    if (res.timedOut || !okCodes.includes(res.exitCode)) {
+    const emptyErrorExit =
+      res.exitCode !== 0 &&
+      !(res.stdout && res.stdout.trim()) &&
+      Boolean(res.stderr && res.stderr.trim());
+    if (res.timedOut || !okCodes.includes(res.exitCode) || emptyErrorExit) {
       const msg = res.timedOut
         ? `Adapter ${adapter.id} timed out after ${timeoutMs}ms`
         : `Adapter ${adapter.id} failed with exit code ${res.exitCode}`;
@@ -420,7 +438,31 @@ export async function runAudit(options = {}) {
       continue;
     }
 
-    const normalized = adapter.normalize(res.stdout, res.stderr, { repoRoot });
+    let normalized;
+    try {
+      normalized = adapter.normalize(res.stdout, res.stderr, { repoRoot });
+    } catch (parseErr) {
+      const msg = `Adapter ${adapter.id} output parse error: ${parseErr.message}`;
+      if (isRequired) {
+        executionError = true;
+        rawRuns.push({
+          adapterId: adapter.id,
+          toolName: `kaira-audit/${adapter.id}`,
+          executionSuccessful: false,
+          notifications: [{ level: 'error', message: msg }],
+          findings: [],
+        });
+      } else {
+        rawRuns.push({
+          adapterId: adapter.id,
+          toolName: `kaira-audit/${adapter.id}`,
+          executionSuccessful: false,
+          notifications: [{ level: 'warning', message: `${msg} (optional); skipped` }],
+          findings: [],
+        });
+      }
+      continue;
+    }
     rawRuns.push({
       adapterId: adapter.id,
       toolName: `kaira-audit/${adapter.id}`,

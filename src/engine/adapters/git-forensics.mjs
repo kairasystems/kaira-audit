@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { isSecretExemptPath, matchSecretPatternsOnLine, redactFinding } from '../redaction.mjs';
+import { formatRedactedSecretMessage, isSecretExemptPath, matchSecretPatternsOnLine, redactFinding } from '../redaction.mjs';
 import { spawnHardenedGit } from '../process-utils.mjs';
 import { isBinaryBuffer } from './shared.mjs';
 
@@ -78,6 +78,10 @@ async function stageAHeadIndex(cwd) {
   return headBlobs;
 }
 
+function remainingBudgetMs(startMs, softTimeoutMs) {
+  return Math.max(0, softTimeoutMs - (Date.now() - startMs));
+}
+
 async function stageBHistoryWalk(cwd, bounds, startMs) {
   const args = [
     'log',
@@ -94,7 +98,8 @@ async function stageBHistoryWalk(cwd, bounds, startMs) {
   }
   args.push(bounds.allRefs ? '--all' : 'HEAD');
 
-  const { exitCode, timedOut, buffer } = await collectGitStdout(args, cwd, Math.max(10000, bounds.softTimeoutMs));
+  const budget = Math.max(1000, remainingBudgetMs(startMs, bounds.softTimeoutMs));
+  const { exitCode, timedOut, buffer } = await collectGitStdout(args, cwd, budget);
   const gitLogFailed = exitCode !== 0 || timedOut;
   const tokens = buffer.toString('utf8').split('\0');
   const uniqueBlobs = new Map();
@@ -345,7 +350,8 @@ export const gitForensicsAdapter = {
 
     // Stage C: Exact blob sizes & bloat detection
     const allOids = Array.from(allBlobMeta.keys());
-    const stageCRes = await stageCBatchCheck(cwd, allOids, Math.max(10000, bounds.softTimeoutMs));
+    const remC = remainingBudgetMs(startMs, bounds.softTimeoutMs);
+    const stageCRes = remC > 0 ? await stageCBatchCheck(cwd, allOids, Math.max(1000, remC)) : { sizes: new Map(), failed: true };
     const sizes = stageCRes.sizes;
     if (stageCRes.failed) {
       failed = true;
@@ -456,7 +462,7 @@ export const gitForensicsAdapter = {
           }
         }
       },
-      Math.max(10000, bounds.softTimeoutMs)
+      Math.max(1000, remainingBudgetMs(startMs, bounds.softTimeoutMs))
     );
 
     const historicalSecrets = new Map();
@@ -465,7 +471,8 @@ export const gitForensicsAdapter = {
       partialHistory = true;
       notifications.push({ level: 'warning', message: 'git-forensics HEAD cat-file --batch scan failed or timed out' });
     }
-    const histRes = await stageDBatchScan(
+    const remHist = remainingBudgetMs(startMs, bounds.softTimeoutMs);
+    const histRes = remHist > 0 ? await stageDBatchScan(
       cwd,
       histScanOids,
       (oid, body) => {
@@ -506,12 +513,13 @@ export const gitForensicsAdapter = {
               existing.finding.commit_sha = meta.earliestCommitSha;
               existing.finding.blob_oid = oid;
               existing.finding.line = hit.line;
+              existing.finding.message = formatRedactedSecretMessage(existing.finding);
             }
           }
         }
       },
-      Math.max(10000, bounds.softTimeoutMs)
-    );
+      Math.max(1000, remHist)
+    ) : { failed: true };
 
     if (histRes && histRes.failed) {
       failed = true;

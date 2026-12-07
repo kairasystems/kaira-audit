@@ -75,6 +75,7 @@ function buildResult(finding) {
         ...(finding.rationale !== undefined ? { rationale: finding.rationale } : {}),
         ...(finding.suggestedFix !== undefined ? { suggestedFix: finding.suggestedFix } : {}),
         ...(finding.llmMeta !== undefined ? { llmMeta: finding.llmMeta } : {}),
+        ...(finding.expiredWaiver ? { expiredWaiver: finding.expiredWaiver } : {}),
       },
     },
   };

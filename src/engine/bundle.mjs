@@ -80,6 +80,6 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
       sarif: sarifPath,
       graph: graphPath,
     },
-    manifest,
+    manifest: safeManifest,
   };
 }

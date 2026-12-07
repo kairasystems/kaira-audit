@@ -45,7 +45,9 @@ export function formatHelp(command = null) {
       '  --update-baseline                    Ratchet-down .kaira-audit.baseline.json',
       '  --waivers <path>                     Explicit waivers file path',
       '  --fail-on <error|warning|note|none>  Policy fail threshold (default: error)',
+      '  --with <adapter>                     Enable optional adapter (repeatable)',
       '  --skip <adapter>                     Skip adapter (repeatable)',
+      '  --require <adapter>                  Fail closed (exit 2) if adapter unavailable/fails',
       '  --archetype <list>                   Comma-separated repo archetype override',
       '  --base <ref>                         Git base ref for floor-guard diff',
       '  --max-commits <n>                    Cap git-forensics commit traversal',
@@ -435,14 +437,26 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
           updateBaseline: true,
           toolVersion: CLI_VERSION,
         });
-        io.stdout.write(formatScanSummary(result) + '\n');
+        io.stdout.write(
+          parsed.json
+            ? JSON.stringify({ exitCode: result.exitCode, baselineUpdated: result.baselineUpdated, manifest: result.manifest }, null, 2) + '\n'
+            : formatScanSummary(result) + '\n'
+        );
         return result.exitCode;
       }
       if (parsed.action === 'prune') {
         const existing = await loadBaseline(repoRoot, { baselinePath: parsed.baselinePath || undefined });
         if (!existing) {
-          io.stdout.write('kaira-audit baseline prune: no baseline file found.\n');
+          io.stdout.write(
+            parsed.json
+              ? JSON.stringify({ pruned: false, kept: 0, total: 0 }, null, 2) + '\n'
+              : 'kaira-audit baseline prune: no baseline file found.\n'
+          );
           return 0;
+        }
+        if (existing.kind === 'sarif') {
+          io.stderr.write('kaira-audit baseline prune: refusing to overwrite a SARIF baseline in-place.\n');
+          return 2;
         }
         const result = await runAudit({
           repoRoot,
@@ -466,7 +480,11 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
           ...buildBaselineDocument([]),
           entries: prunedEntries,
         });
-        io.stdout.write(`kaira-audit baseline prune: kept ${prunedEntries.length}/${existing.entries.length} entries.\n`);
+        io.stdout.write(
+          parsed.json
+            ? JSON.stringify({ pruned: true, kept: prunedEntries.length, total: existing.entries.length, path: target }, null, 2) + '\n'
+            : `kaira-audit baseline prune: kept ${prunedEntries.length}/${existing.entries.length} entries.\n`
+        );
         return 0;
       }
     }

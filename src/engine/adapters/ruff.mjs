@@ -32,8 +32,8 @@ export const ruffAdapter = {
     let items;
     try {
       items = JSON.parse(stdout);
-    } catch {
-      return [];
+    } catch (err) {
+      throw new Error(`Malformed JSON output from ruff: ${err.message}`);
     }
     if (!Array.isArray(items)) return [];
     return items.map((item) => ({

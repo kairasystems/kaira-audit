@@ -10889,7 +10889,8 @@ function normalizeSarifFindingsFromBundle(sarifLog,manifest){
                 baselineState:(res&&res.baselineState)||'new',
                 suppressed:suppressions.length>0,
                 suppressions:suppressions,
-                expiredWaiver:Boolean(kaira.expiredWaiver),
+                waiver:suppressions.length>0?{reason:(suppressions[0]&&suppressions[0].justification)||'',owner:(suppressions[0]&&suppressions[0].properties&&suppressions[0].properties.kaira&&suppressions[0].properties.kaira.owner)||'',expires:(suppressions[0]&&suppressions[0].properties&&suppressions[0].properties.kaira&&suppressions[0].properties.kaira.expires)||''}:null,
+                expiredWaiver:kaira.expiredWaiver&&typeof kaira.expiredWaiver==='object'?kaira.expiredWaiver:(kaira.expiredWaiver?true:null),
                 blastRadius:blast,
                 exposureCues:Array.isArray(kaira.exposureCues)?kaira.exposureCues:[],
                 path:uri,
@@ -13365,6 +13366,7 @@ function App(){
                 var idx=list.findIndex(function(item){return item.id===selectedFindingId;});
                 var nextIdx=(e.key==='j'||e.key==='J')?Math.min(list.length-1,idx+1):Math.max(0,idx<=0?0:idx-1);
                 setSelectedFindingId(list[nextIdx].id);
+                if(list[nextIdx].path&&typeof selectFile==='function'){selectFile(list[nextIdx].path);}
             }
         }
         document.addEventListener('keydown',onTriageKey);
@@ -14934,7 +14936,7 @@ function App(){
     },[graphConfig.vizType,selected&&selected.path]);
     var hadAnalysisRef=useRef(false);
     useEffect(function(){
-        if(data&&!hadAnalysisRef.current)setLeftTab('overview');
+        if(data&&!hadAnalysisRef.current&&!data.kairaBundle)setLeftTab('overview');
         hadAnalysisRef.current=!!data;
     },[data]);
     selectedPathRef.current=selected&&selected.path;
@@ -18118,11 +18120,19 @@ function App(){
                             React.createElement('div',{style:{marginBottom:8}},React.createElement('label',null,'SARIF Level '),React.createElement('select',{value:triageLevel,onChange:function(e){setTriageLevel(e.target.value);}},['all','error','warning','note'].map(function(l){return React.createElement('option',{key:l,value:l},l);}))),
                             React.createElement('div',null,React.createElement('label',null,'Adapter '),React.createElement('select',{value:triageAdapter,onChange:function(e){setTriageAdapter(e.target.value);}},['all'].concat(Array.from(new Set(kairaBundle.findings.map(function(x){return x.adapterId;})))).map(function(a){return React.createElement('option',{key:a,value:a},a);})))
                         ),
-                        filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).map(function(item){
-                            return React.createElement('button',{key:item.id,type:'button',className:'kaira-finding-card'+(selectedFindingId===item.id?' active':''),onClick:function(){setSelectedFindingId(item.id);var matchedFile=data&&data.files&&data.files.find(function(f){return f.path===item.path;});if(matchedFile){setSelected(matchedFile);}}},
+                        selected&&selected.path&&React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',fontSize:10,padding:'4px 6px',background:'var(--bg3)',borderRadius:4,marginBottom:6}},
+                            React.createElement('span',null,'Node: '+selected.path),
+                            React.createElement('button',{type:'button',className:'top-btn',style:{padding:'0 5px'},onClick:function(){setSelected(null);setBlastRadius(null);}},'All files')
+                        ),
+                        filterTriageFindings(kairaBundle.findings,{ratchet:triageRatchet,query:triageQuery,tier:triageTier,level:triageLevel,adapter:triageAdapter}).filter(function(item){return !selected||!selected.path||item.path===selected.path;}).map(function(item){
+                            return React.createElement('button',{key:item.id,type:'button',className:'kaira-finding-card'+(selectedFindingId===item.id?' active':''),onClick:function(){setSelectedFindingId(item.id);if(typeof selectFile==='function'){selectFile(item.path);}else{var matchedFile=data&&data.files&&data.files.find(function(f){return f.path===item.path;});if(matchedFile){setSelected(matchedFile);}}}},
                                 React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:6}},
                                     React.createElement('strong',{style:{fontSize:11}},item.ruleId),
                                     React.createElement('span',{className:'badge'},String(item.priorityScore))
+                                ),
+                                React.createElement('div',{style:{display:'flex',gap:4,flexWrap:'wrap',marginTop:2}},
+                                    item.expiredWaiver&&React.createElement('span',{className:'badge',style:{background:'var(--red)',color:'#fff'}},'EXPIRED WAIVER'),
+                                    item.isSecret&&React.createElement('span',{className:'badge'},item.inHead?'LIVE HEAD':'GIT HISTORY')
                                 ),
                                 React.createElement('div',{style:{fontSize:10,color:'var(--t3)'}},item.path+':'+item.line+' · '+item.adapterId)
                             );
@@ -18343,6 +18353,9 @@ function App(){
                             React.createElement('button',{type:'button',className:'top-btn','aria-label':'Close evidence sheet',onClick:function(){setSelectedFindingId(null);}},'×')
                         ),
                         f.isSecret&&React.createElement('div',{className:'kaira-secret-shield'},'CONTENT REDACTED — ZERO SECRET BYTES PERSISTED'),
+                        f.isSecret&&React.createElement('div',{style:{fontSize:10,color:'var(--t3)',marginBottom:8}},(f.inHead?'Live HEAD secret':'Git history secret')+(f.commitSha?' · commit '+f.commitSha.slice(0,10):'')+(f.blobOid?' · blob '+f.blobOid.slice(0,10):'')),
+                        f.expiredWaiver&&React.createElement('div',{className:'kaira-unmapped-banner',style:{marginBottom:8}},'EXPIRED WAIVER'+(typeof f.expiredWaiver==='object'?': '+(f.expiredWaiver.owner||'')+' · expired '+(f.expiredWaiver.expires||'')+(f.expiredWaiver.reason?' · '+f.expiredWaiver.reason:''):'')),
+                        f.waiver&&React.createElement('div',{className:'kaira-arch-chip',style:{marginBottom:8}},'WAIVED: '+(f.waiver.owner||'')+' · expires '+(f.waiver.expires||'')+(f.waiver.reason?' · '+f.waiver.reason:'')),
                         React.createElement('div',{style:{fontSize:11,marginBottom:8}},f.message),
                         React.createElement('div',{style:{fontSize:10,color:'var(--t3)',marginBottom:8}},f.path+':'+f.line+(f.enclosingSymbol?' · '+f.enclosingSymbol:'')+(f.assignmentLhs?' · '+f.assignmentLhs:'')),
                         !f.isSecret&&f.snippet&&React.createElement('pre',{className:'kaira-snippet',tabIndex:0,role:'region','aria-label':'Scrubbed snippet'},React.createElement('code',null,f.snippet)),
@@ -18354,7 +18367,19 @@ function App(){
                         React.createElement('details',{style:{fontSize:11,marginBottom:10}},
                             React.createElement('summary',null,'Score Breakdown ('+f.priorityScore+' · '+f.priorityTier+')'),
                             React.createElement('div',{style:{marginTop:6,color:'var(--t3)'}},'Structural Blast-Radius Priority (graph fan-in & surface cues — not runtime taint/exploitability). Blast: '+f.blastRadius.score+', cues: '+(f.exposureCues.join(', ')||'none'))
-                        )
+                        ),
+                        (function(){
+                            var b=blastRadius;
+                            if(!b||!selected||selected.path!==f.path)return null;
+                            var deps=[].concat(b.affected||[],b.transitive||[],b.testAffected||[]).slice(0,12);
+                            if(!deps.length)return null;
+                            return React.createElement('div',{style:{marginBottom:10}},
+                                React.createElement('div',{style:{fontSize:10,color:'var(--t3)',marginBottom:4}},'Dependents ('+deps.length+')'),
+                                React.createElement('div',{style:{display:'flex',gap:4,flexWrap:'wrap'}},
+                                    deps.map(function(dp){return React.createElement('button',{key:dp,type:'button',className:'top-btn',style:{fontSize:10,padding:'2px 6px'},onClick:function(){if(typeof selectFile==='function')selectFile(dp);}},dp);})
+                                )
+                            );
+                        })()
                     );
                 })()
             ),

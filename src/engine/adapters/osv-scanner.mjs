@@ -43,8 +43,8 @@ export const osvScannerAdapter = {
     let parsed;
     try {
       parsed = JSON.parse(stdout);
-    } catch {
-      return [];
+    } catch (err) {
+      throw new Error(`Malformed JSON output from osv-scanner: ${err.message}`);
     }
     const findings = [];
     for (const res of parsed.results || []) {

@@ -819,3 +819,127 @@ test('review-round2: floor-guard warns on invalid explicit --base, CLI honors .k
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { selectAdapters } from '../src/engine/runner.mjs';
+import { analyzeFiles } from '../src/engine/graph/analyzer.mjs';
+import { astGrepAdapter } from '../src/engine/adapters/ast-grep.mjs';
+import { applyBaselineAndWaivers } from '../src/engine/ratchet.mjs';
+import { buildSarifLog } from '../src/engine/sarif.mjs';
+
+test('review-round3: selectAdapters blocks repo skip from bypassing CLI --require, rejects CLI conflict, and config validates configPath', async () => {
+  const sel = selectAdapters({
+    profile: 'fast',
+    requireAdapters: ['ast-grep'],
+    config: { skip: ['ast-grep'] },
+  });
+  assert.ok(sel.selected.includes('ast-grep'), 'repo skip must not drop CLI --require adapter');
+  assert.ok(sel.required.has('ast-grep'));
+
+  assert.throws(
+    () =>
+      selectAdapters({
+        profile: 'fast',
+        skipAdapters: ['ast-grep'],
+        requireAdapters: ['ast-grep'],
+      }),
+    (err) => err instanceof ConfigValidationError && err.exitCode === 2
+  );
+
+  const dir = makeTempDir('kaira-cfgpath-');
+  try {
+    for (const badPath of ['../outside.yml', '-evil.yml', path.resolve(dir, 'abs.yml')]) {
+      fs.writeFileSync(
+        path.join(dir, '.kaira-audit.json'),
+        JSON.stringify({ adapters: { 'ast-grep': { configPath: badPath } } }),
+        'utf8'
+      );
+      await assert.rejects(
+        () => loadRepoConfig(dir),
+        (err) => err instanceof ConfigValidationError && err.exitCode === 2,
+        `expected configPath ${badPath} to be rejected`
+      );
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('review-round3: Python parent relative imports resolve, malformed adapter JSON throws, and expiredWaiver serializes to SARIF', async () => {
+  const analysis = await analyzeFiles([
+    { path: 'pkg/utils.py', name: 'utils.py', isCode: true, content: 'def helper():\n    return 1\n' },
+    {
+      path: 'pkg/sub/mod.py',
+      name: 'mod.py',
+      isCode: true,
+      content: 'from ..utils import helper\ndef run():\n    return helper()\n',
+    },
+  ]);
+  const hasEdge = analysis.connections.some(
+    (c) => c.source === 'pkg/utils.py' && c.target === 'pkg/sub/mod.py'
+  );
+  assert.equal(hasEdge, true, 'Python ..utils relative import must resolve to pkg/utils.py');
+
+  assert.throws(
+    () => astGrepAdapter.normalize('{not valid json', '', { repoRoot: process.cwd() }),
+    /Malformed JSON/
+  );
+
+  const ratcheted = applyBaselineAndWaivers(
+    [{ adapterId: 'graph-ast', ruleId: 'graph-ast/test', path: 'src/a.mjs', line: 1, level: 'warning', fingerprint: 'fp-1' }],
+    {
+      waivers: {
+        waivers: [{ fingerprint: 'fp-1', owner: '@sec', reason: 'temp', expires: '2020-01-01' }],
+      },
+      todayUtc: '2026-12-07',
+    }
+  );
+  assert.ok(ratcheted.findings[0].expiredWaiver);
+  assert.equal(ratcheted.findings[0].expiredWaiver.owner, '@sec');
+  const sarif = buildSarifLog({
+    runs: [{ adapterId: 'graph-ast', findings: ratcheted.findings }],
+  });
+  assert.equal(sarif.runs[0].results[0].properties.kaira.expiredWaiver.owner, '@sec');
+});
+
+test('review-round3: second-opinion dryRun reports real cacheHit and noCache skips writing cache', async () => {
+  const repoDir = makeTempDir('kaira-llm-r3-');
+  const cacheDir = makeTempDir('kaira-llm-r3-cache-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'src', 'a.mjs'), 'export const x = 1;\n', 'utf8');
+    const files = [{ path: 'src/a.mjs', blastScore: 20 }];
+
+    // noCache run must NOT write to cacheDir
+    await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      cacheDir,
+      noCache: true,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async () => ({ status: 0, stdout: 'NO_MATERIAL_ISSUES', stderr: '' }),
+    });
+    assert.equal(fs.readdirSync(cacheDir).length, 0, 'noCache must not write cache files');
+
+    // Cached run writes cache, then dryRun reports cacheHit: true
+    await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async () => ({ status: 0, stdout: 'NO_MATERIAL_ISSUES', stderr: '' }),
+    });
+    assert.equal(fs.readdirSync(cacheDir).length, 1);
+
+    const dry = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      cacheDir,
+      dryRun: true,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+    });
+    assert.equal(dry.llmMeta.cacheHit, true, 'dryRun must report real cacheHit status');
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
