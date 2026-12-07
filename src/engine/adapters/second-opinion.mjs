@@ -406,7 +406,10 @@ export function discoverSecondOpinionBin({ llmBin = null, env = process.env } = 
   for (const c of candidates) {
     if (c && fs.existsSync(c)) return c;
   }
-  return findBinaryOnPath('second-opinion.mjs') || null;
+  return findBinaryOnPath('second-opinion.mjs', {
+    pathEnv: env ? env.PATH : undefined,
+    pathExt: env ? env.PATHEXT : undefined,
+  }) || null;
 }
 
 function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
@@ -525,6 +528,7 @@ export async function runSecondOpinionAdapter({
   const effectiveEffort = resolvePresetEffort(effectivePreset, effort);
   const cacheKey = computeLlmCacheKey({
     preset: effectivePreset,
+    model: effectiveModel,
     effort: effectiveEffort,
     minConfidence,
     promptTemplateHash: PROMPT_TEMPLATE_HASH,

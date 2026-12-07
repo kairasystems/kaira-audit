@@ -13,6 +13,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export function computeLlmCacheKey({
   preset = 'codex',
+  model = null,
   effort = null,
   minConfidence = null,
   promptTemplateHash = '',
@@ -22,6 +23,7 @@ export function computeLlmCacheKey({
   const input = JSON.stringify({
     schemaVersion,
     preset: String(preset || 'codex'),
+    ...(model ? { model: String(model) } : {}),
     ...(effort ? { effort: String(effort) } : {}),
     ...(minConfidence ? { minConfidence: String(minConfidence) } : {}),
     promptTemplateHash: String(promptTemplateHash || ''),
