@@ -168,12 +168,74 @@ async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
   return { ok: true, files: Array.from(new Set(out)) };
 }
 
+function parseDiffHunksByFile(rawDiffText) {
+  const byFile = new Map();
+  if (typeof rawDiffText !== 'string' || !rawDiffText.trim()) return byFile;
+  const sections = rawDiffText.split(/^diff --git /m);
+  for (const sec of sections) {
+    if (!sec.trim()) continue;
+    const lines = sec.split(/\r?\n/);
+    let relPath = null;
+    for (const ln of lines) {
+      if (ln.startsWith('+++ b/')) {
+        relPath = ln.slice(6).trim().replace(/\\/g, '/');
+        break;
+      }
+    }
+    if (!relPath || relPath === '/dev/null' || isPreSendDeniedPath(relPath)) continue;
+    const hunkLines = [];
+    let inHunk = false;
+    for (const ln of lines) {
+      if (ln.startsWith('@@ ')) {
+        inHunk = true;
+      }
+      if (inHunk) hunkLines.push(ln);
+    }
+    if (hunkLines.length === 0) continue;
+    const scrubbed = scrubString(hunkLines.join('\n'));
+    byFile.set(relPath, { text: scrubbed });
+  }
+  return byFile;
+}
+
+function extractHunkLineRanges(diffText) {
+  const ranges = [];
+  if (typeof diffText !== 'string' || !diffText) return ranges;
+  const re = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm;
+  let m;
+  while ((m = re.exec(diffText)) !== null) {
+    const start = Number(m[1]);
+    const count = m[2] !== undefined ? Number(m[2]) : 1;
+    if (Number.isInteger(start) && start >= 1 && count > 0) {
+      ranges.push([start, start + count - 1]);
+    }
+  }
+  return ranges;
+}
+
+async function collectDiffHunksByFile(repoRoot, baseRef, diffFiles) {
+  if (!Array.isArray(diffFiles) || diffFiles.length === 0) return new Map();
+  const args = [
+    'diff',
+    '--no-textconv',
+    '--no-ext-diff',
+    '-U3',
+    ...(baseRef ? [baseRef] : ['HEAD']),
+    '--',
+    ...diffFiles,
+  ];
+  const res = await runHardenedGit(args, repoRoot, 10000);
+  if (!res || !res.stdout) return new Map();
+  return parseDiffHunksByFile(res.stdout);
+}
+
 export function assembleScrubbedContextPacket({
   repoRoot,
   preset = 'diff',
   topK = DEFAULT_TOP_K,
   files = [],
   diffFiles = [],
+  diffHunksByFile = null,
   excludePatterns = [],
   explicitDiffScope = false,
   graphSummary = null,
@@ -266,27 +328,44 @@ export function assembleScrubbedContextPacket({
       continue;
     }
     if (realFile !== realRepoRoot && !realFile.startsWith(realRepoRoot + path.sep)) continue;
-    let rawBuf;
-    try {
-      rawBuf = fs.readFileSync(realFile);
-    } catch (err) {
-      void err;
-      continue;
+    const hunkEntry =
+      scopeMode === 'diff' && diffHunksByFile instanceof Map ? diffHunksByFile.get(item.path) : null;
+
+    let contentToPack;
+    let isDiffHunk = false;
+    if (hunkEntry && typeof hunkEntry.text === 'string' && hunkEntry.text.length > 0) {
+      contentToPack = hunkEntry.text;
+      isDiffHunk = true;
+    } else {
+      let rawBuf;
+      try {
+        rawBuf = fs.readFileSync(realFile);
+      } catch (err) {
+        void err;
+        continue;
+      }
+      if (isBinaryBuffer(rawBuf)) continue;
+      contentToPack = scrubString(rawBuf.toString('utf8'));
     }
-    if (isBinaryBuffer(rawBuf)) continue;
-    const scrubbed = scrubString(rawBuf.toString('utf8'));
-    const lines = scrubbed.split(/\r?\n/);
-    const fileHeader = `## FILE: ${item.path} (blastScore=${item.blastScore})\n`;
+
+    const fileHeader = `## FILE: ${item.path} (blastScore=${item.blastScore})${isDiffHunk ? ' [diff]' : ''}\n`;
     const fileFooter = '\n';
     const overhead = Buffer.byteLength(fileHeader + fileFooter, 'utf8');
     if (usedBytes + overhead >= maxBytes) break;
 
     const remaining = maxBytes - usedBytes - overhead;
-    const body = truncateUtf8(scrubbed, remaining);
+    const body = truncateUtf8(contentToPack, remaining);
     const block = `${fileHeader}${body}${fileFooter}`;
     chunks.push(block);
     usedBytes += Buffer.byteLength(block, 'utf8');
-    sentFiles.set(item.path, { lineCount: lines.length });
+    if (isDiffHunk) {
+      const ranges = extractHunkLineRanges(body);
+      const maxEnd = ranges.reduce((acc, [, e]) => Math.max(acc, e), 1);
+      sentFiles.set(item.path, { lineCount: maxEnd, ranges });
+    } else {
+      const includedLineCount = body.split(/\r?\n/).length;
+      sentFiles.set(item.path, { lineCount: includedLineCount });
+    }
     if (usedBytes >= maxBytes) break;
   }
 
@@ -361,8 +440,12 @@ export function parseAndGroundLlmResponse(
     const ruleId = TAXONOMY_SET.has(rawRule) ? rawRule : 'llm/general-advisory';
 
     const rawLine = Number(raw.line);
+    const hasRanges = Array.isArray(fileMeta.ranges) && fileMeta.ranges.length > 0;
     const inRange =
-      Number.isInteger(rawLine) && rawLine >= 1 && rawLine <= Math.max(1, fileMeta.lineCount);
+      Number.isInteger(rawLine) &&
+      (hasRanges
+        ? fileMeta.ranges.some(([s, e]) => rawLine >= s && rawLine <= e)
+        : rawLine >= 1 && rawLine <= Math.max(1, fileMeta.lineCount));
     const line = inRange ? rawLine : 1;
     const grounding = inRange ? 'line' : 'file-only';
 
@@ -412,9 +495,10 @@ export function discoverSecondOpinionBin({ llmBin = null, env = process.env } = 
   }) || null;
 }
 
-function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS, cwd = null } = {}) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, {
+      ...(cwd ? { cwd } : {}),
       shell: false,
       windowsHide: true,
       env: buildScrubbedEnv({}, LLM_PROVIDER_ENV_KEYS),
@@ -497,12 +581,18 @@ export async function runSecondOpinionAdapter({
     }
   }
 
+  const diffHunksByFile =
+    resolvedDiffFiles.length > 0
+      ? await collectDiffHunksByFile(repoRoot, baseRef, resolvedDiffFiles)
+      : null;
+
   const packet = assembleScrubbedContextPacket({
     repoRoot,
     preset: effectivePreset,
     topK,
     files,
     diffFiles: resolvedDiffFiles,
+    diffHunksByFile,
     excludePatterns,
     explicitDiffScope,
     graphSummary,
@@ -618,9 +708,10 @@ export async function runSecondOpinionAdapter({
 
   try {
     fs.writeFileSync(promptFile, fullPrompt, { encoding: 'utf8', mode: 0o600 });
+    const resolvedBin = path.isAbsolute(binPath) || !fs.existsSync(binPath) ? binPath : path.resolve(binPath);
     const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
     const args = [
-      binPath,
+      resolvedBin,
       '--preset',
       effectivePreset,
       '--prompt-file',
@@ -633,7 +724,7 @@ export async function runSecondOpinionAdapter({
       String(timeoutSec),
     ];
 
-    const runResult = await commandRunner(process.execPath, args, { timeoutMs });
+    const runResult = await commandRunner(process.execPath, args, { timeoutMs, cwd: isolatedDir });
     if (!runResult || runResult.status !== 0 || runResult.timedOut) {
       return {
         tool: SECOND_OPINION_TOOL_ID,

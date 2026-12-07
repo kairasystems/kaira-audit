@@ -319,6 +319,12 @@ function formatScanSummary(result) {
     `  bundle:   ${result.bundle.outDir}`,
     `  findings: total=${s.total}, errors=${s.errors}, warnings=${s.warnings}, notes=${s.notes}, suppressed=${s.suppressed}`,
   ];
+  if (result.llmDryRun && result.llmMeta) {
+    const m = result.llmMeta;
+    lines.push(
+      `  llm-dry:  scope=${m.scopeMode}, bytes=${m.packetBytes}, files=${m.sentFileCount}, cache=${m.cacheHit ? 'hit' : 'miss'}`
+    );
+  }
   if (result.baselineUpdated) {
     lines.push('  baseline: updated (ratchet-down applied)');
   }
@@ -383,6 +389,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
               outDir: result.bundle.outDir,
               manifest: result.manifest,
               policy: { reasons: result.policy.reasons },
+              ...(result.llmMeta ? { llmMeta: result.llmMeta } : {}),
             },
             null,
             2

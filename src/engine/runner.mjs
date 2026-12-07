@@ -473,9 +473,11 @@ export async function runAudit(options = {}) {
   }
 
   const entrypoints = collectEntrypoints(repoRoot, graph?.files || []);
+  let llmMetaResult = null;
 
   if (selectedSet.has('second-opinion')) {
     const llmCfg = repoConfig.llm || {};
+    const llmAdapterCfg = (repoConfig.adapters && repoConfig.adapters['second-opinion']) || {};
     const graphFiles = (graph?.files || []).map((f) => ({
       path: f.path,
       lines: f.lines || 0,
@@ -511,18 +513,27 @@ export async function runAudit(options = {}) {
       noCache: Boolean(options.noCache),
       dryRun: Boolean(options.llmDryRun),
       llmBin: options.llmBin || null,
+      ...(llmAdapterCfg.timeoutMs ? { timeoutMs: llmAdapterCfg.timeoutMs } : {}),
       ...(options.llmCommandRunner ? { commandRunner: options.llmCommandRunner } : {}),
     });
+    llmMetaResult = llmRes.llmMeta || null;
     const llmRequiredFail = Boolean(required.has('second-opinion') && llmRes.status !== 'ok');
     if (llmRequiredFail) executionError = true;
+    const llmNotifs = (llmRes.warnings || []).map((w) => ({
+      level: llmRequiredFail ? 'error' : llmRes.status === 'skipped' ? 'note' : 'warning',
+      message: w,
+    }));
+    if (llmRes.dryRun && llmMetaResult) {
+      llmNotifs.push({
+        level: 'note',
+        message: `second-opinion dry-run: scope=${llmMetaResult.scopeMode}, bytes=${llmMetaResult.packetBytes}, files=${llmMetaResult.sentFileCount}, cache=${llmMetaResult.cacheHit ? 'hit' : 'miss'}`,
+      });
+    }
     rawRuns.push({
       adapterId: 'second-opinion',
       toolName: 'kaira-audit/second-opinion',
       executionSuccessful: !llmRequiredFail && llmRes.status !== 'error',
-      notifications: (llmRes.warnings || []).map((w) => ({
-        level: llmRequiredFail ? 'error' : llmRes.status === 'skipped' ? 'note' : 'warning',
-        message: w,
-      })),
+      notifications: llmNotifs,
       findings: (llmRes.findings || []).map((f) => ({
         ...f,
         path: f.file || f.path || '',
@@ -599,5 +610,6 @@ export async function runAudit(options = {}) {
     manifest: bundle.manifest,
     policy,
     baselineUpdated,
+    ...(llmMetaResult ? { llmMeta: llmMetaResult, llmDryRun: Boolean(options.llmDryRun) } : {}),
   };
 }

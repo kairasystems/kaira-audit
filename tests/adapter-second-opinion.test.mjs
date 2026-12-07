@@ -1019,3 +1019,92 @@ test('review-round4: index.html uses valid CSS tokens, single isolateSubgraph ho
   assert.equal(beforeToggleAdds.length, 1, 'beforetoggle listener must be registered once with cleanup');
   assert.ok(html.includes('nodeFilterPath'), 'index.html must separate nodeFilterPath from selected');
 });
+
+test('review-round5: --llm-dry-run surfaces scope/bytes/cache in CLI text, --json, and SARIF note', () => {
+  const outDir = makeTempDir('kaira-llm-dry-r5-');
+  try {
+    const textRes = spawnSync(
+      process.execPath,
+      ['cli/kaira-audit.mjs', 'scan', '.', '--profile', 'llm', '--llm-dry-run', '--out', outDir],
+      { cwd: process.cwd(), encoding: 'utf8' }
+    );
+    assert.equal(textRes.status, 0, textRes.stderr);
+    assert.match(textRes.stdout, /llm-dry:\s+scope=/);
+
+    const sarif = JSON.parse(fs.readFileSync(path.join(outDir, 'findings.sarif.json'), 'utf8'));
+    const llmRun = sarif.runs.find((r) => r.tool?.driver?.properties?.kaira?.adapterId === 'second-opinion');
+    const notifs = llmRun?.invocations?.[0]?.toolExecutionNotifications || [];
+    assert.ok(notifs.some((n) => n.level === 'note' && n.message?.text?.includes('second-opinion dry-run:')));
+
+    const jsonRes = spawnSync(
+      process.execPath,
+      ['cli/kaira-audit.mjs', 'scan', '.', '--profile', 'llm', '--llm-dry-run', '--json', '--out', outDir],
+      { cwd: process.cwd(), encoding: 'utf8' }
+    );
+    assert.equal(jsonRes.status, 0, jsonRes.stderr);
+    const parsed = JSON.parse(jsonRes.stdout);
+    assert.ok(parsed.llmMeta, 'expected llmMeta in --json output');
+    assert.equal(typeof parsed.llmMeta.packetBytes, 'number');
+    assert.equal(typeof parsed.llmMeta.cacheHit, 'boolean');
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('review-round5: truncated files record included line bounds and diffHunksByFile validates hunk line ranges', () => {
+  const repoDir = makeTempDir('kaira-llm-hunk-r5-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'huge.mjs'),
+      `${'export const line = 1;\n'.repeat(1000)}`,
+      'utf8'
+    );
+    const pkt = assembleScrubbedContextPacket({
+      repoRoot: repoDir,
+      preset: 'claude-fast',
+      files: [{ path: 'src/huge.mjs', blastScore: 50 }],
+    });
+    const meta = pkt.sentFiles.get('src/huge.mjs');
+    assert.ok(meta.lineCount < 1000, 'truncated file must record included line count, not full 1000 lines');
+
+    const groundedTrunc = parseAndGroundLlmResponse(
+      JSON.stringify({
+        findings: [
+          { ruleId: 'llm/logic-bug', file: 'src/huge.mjs', line: 950, level: 'warning', confidence: 'high', message: 'Past truncation.' },
+        ],
+      }),
+      pkt.sentFiles
+    );
+    assert.equal(groundedTrunc.findings[0].grounding, 'file-only');
+    assert.equal(groundedTrunc.findings[0].line, 1);
+
+    const diffHunks = new Map([
+      ['src/huge.mjs', { text: '@@ -10,3 +42,4 @@\n+const x = 1;\n+const y = 2;\n' }],
+    ]);
+    const diffPkt = assembleScrubbedContextPacket({
+      repoRoot: repoDir,
+      preset: 'diff',
+      files: [{ path: 'src/huge.mjs', blastScore: 50 }],
+      diffFiles: ['src/huge.mjs'],
+      diffHunksByFile: diffHunks,
+      explicitDiffScope: true,
+    });
+    assert.ok(diffPkt.text.includes('[diff]'));
+    const groundedHunk = parseAndGroundLlmResponse(
+      JSON.stringify({
+        findings: [
+          { ruleId: 'llm/logic-bug', file: 'src/huge.mjs', line: 43, level: 'warning', confidence: 'high', message: 'Inside hunk.' },
+          { ruleId: 'llm/logic-bug', file: 'src/huge.mjs', line: 5, level: 'warning', confidence: 'high', message: 'Outside hunk.' },
+        ],
+      }),
+      diffPkt.sentFiles
+    );
+    assert.equal(groundedHunk.findings[0].grounding, 'line');
+    assert.equal(groundedHunk.findings[0].line, 43);
+    assert.equal(groundedHunk.findings[1].grounding, 'file-only');
+    assert.equal(groundedHunk.findings[1].line, 1);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});

@@ -10792,6 +10792,8 @@ function computeBlastTiers(selectedPath,blast,connections,files){
         return{source:null,directProd:directProd,transitiveProd:transitiveProd,testDeps:testDeps,depthByPath:depthByPath,pathSamples:pathSamples};
     }
     depthByPath.set(selectedPath,0);
+    var isTestByPath=Object.create(null);
+    (files||[]).forEach(function(f){if(f&&f.path&&f.isTest)isTestByPath[f.path]=true;});
     var exportedTo=Object.create(null);
     (connections||[]).forEach(function(c){
         var src=typeof c.source==='object'?c.source.id:c.source;
@@ -10813,7 +10815,7 @@ function computeBlastTiers(selectedPath,blast,connections,files){
             var nextDepth=cur.depth+1;
             var nextChain=cur.chain.concat([nextPath]);
             depthByPath.set(nextPath,nextDepth);
-            if(isLikelyTestPath(nextPath)){
+            if(isTestByPath[nextPath]||isLikelyTestPath(nextPath)){
                 testDeps.add(nextPath);
                 return;
             }
