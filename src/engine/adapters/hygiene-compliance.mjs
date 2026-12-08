@@ -147,6 +147,11 @@ function isValidSpdxExpression(licenseField) {
   return parts.every((token) => VALID_SPDX_TOKENS.has(token));
 }
 
+function isValidPaymentCard(candidate) {
+  const digits = String(candidate || '').replace(/[\s-]+/g, '');
+  return /^(?:4\d{12}(?:\d{3})?|5[1-5]\d{14}|3[47]\d{13}|6(?:011|5\d{2})\d{12})$/.test(digits) && isValidLuhn(digits);
+}
+
 /**
  * Scrubs raw PII values (personal email, IBAN, SSN, Luhn payment card) while preserving placeholder addresses.
  */
@@ -160,12 +165,7 @@ export function scrubPiiString(text) {
     isValidIban(candidate) ? '[REDACTED:pii/iban]' : full
   );
   out = out.replace(SSN_RE, '[REDACTED:pii/ssn]');
-  out = out.replace(CARD_RE, (full) => {
-    const digits = full.replace(/[\s-]+/g, '');
-    return /^(?:4\d{12}(?:\d{3})?|5[1-5]\d{14}|3[47]\d{13}|6(?:011|5\d{2})\d{12})$/.test(digits) && isValidLuhn(digits)
-      ? '[REDACTED:pii/payment-card]'
-      : full;
-  });
+  out = out.replace(CARD_RE, (full) => (isValidPaymentCard(full) ? '[REDACTED:pii/payment-card]' : full));
   return out;
 }
 
@@ -246,8 +246,7 @@ function scanPiiInFile(repoPath, content) {
 
     CARD_RE.lastIndex = 0;
     while ((m = CARD_RE.exec(line)) !== null) {
-      const digits = m[0].replace(/[\s-]+/g, '');
-      if (/^(?:4\d{12}(?:\d{3})?|5[1-5]\d{14}|3[47]\d{13}|6(?:011|5\d{2})\d{12})$/.test(digits) && isValidLuhn(digits)) {
+      if (isValidPaymentCard(m[0])) {
         findings.push(
           redactFinding({
             adapterId: 'hygiene-compliance',

@@ -342,3 +342,15 @@ test('Duplicate code: structural duplicates are still detected across non-produc
 
   assert.notEqual(codeDup, undefined);
 });
+
+test('Python exec() and os.system() checks run cleanly without prior secret or eval() line splitting', async () => {
+  const data = await analyzeSyntheticFiles([
+    {
+      path: 'app/runner.py',
+      content: 'def handle(user_input, cmd):\n    exec(user_input)\n    os.system(cmd)\n',
+    },
+  ]);
+  const titles = new Set(data.securityIssues.map((i) => i.title));
+  assert.equal(titles.has('Python exec()'), true);
+  assert.equal(titles.has('OS Command Execution'), true);
+});

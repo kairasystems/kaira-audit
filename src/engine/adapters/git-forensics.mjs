@@ -53,25 +53,27 @@ async function collectGitStdout(args, cwd, timeoutMs = 15000) {
   return { exitCode, timedOut, buffer: Buffer.concat(chunks) };
 }
 
-async function stageAHeadIndex(cwd) {
+export async function readHeadTree(cwd) {
   const headBlobs = new Map();
+  const headFilePaths = new Set();
   const { exitCode, buffer } = await collectGitStdout(['ls-tree', '-r', '-l', '-z', 'HEAD'], cwd, 20000);
-  if (exitCode !== 0) return headBlobs;
+  if (exitCode !== 0) return { headBlobs, headFilePaths };
   const entries = buffer.toString('utf8').split('\0');
   for (const entry of entries) {
     if (!entry) continue;
     const tabIdx = entry.indexOf('\t');
     if (tabIdx < 0) continue;
     const meta = entry.slice(0, tabIdx).trim().split(/\s+/);
-    const filePath = entry.slice(tabIdx + 1);
+    const filePath = entry.slice(tabIdx + 1).replace(/\\/g, '/');
     const type = meta[1];
     const oid = meta[2];
     const size = Number(meta[3]);
     if (type === 'blob' && oid && oid !== ZERO_OID) {
       headBlobs.set(oid, { path: filePath, size: Number.isFinite(size) ? size : 0 });
+      if (filePath) headFilePaths.add(filePath);
     }
   }
-  return headBlobs;
+  return { headBlobs, headFilePaths };
 }
 
 function remainingBudgetMs(startMs, softTimeoutMs) {
@@ -299,7 +301,7 @@ export const gitForensicsAdapter = {
     }
 
     // Stage A: HEAD index
-    const headBlobs = await stageAHeadIndex(cwd);
+    const { headBlobs, headFilePaths } = await readHeadTree(cwd);
 
     // Stage B: Bounded history walk
     const { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft, gitLogFailed } = await stageBHistoryWalk(cwd, bounds, startMs);
@@ -542,6 +544,7 @@ export const gitForensicsAdapter = {
       partialHistory,
       failed,
       headBlobOids: new Set(headBlobs.keys()),
+      headFilePaths,
     };
   },
 };

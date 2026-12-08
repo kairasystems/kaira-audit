@@ -1892,9 +1892,9 @@ const Parser={
                 }
             }
             var lines=null;
+            function getLines(){if(!lines)lines=scanContent.split('\n');return lines;}
             if(!isSecretScanExemptPath(f.path)&&SECRET_ASSIGN_RE.test(scanContent)){
-                lines=scanContent.split('\n');
-                lines.forEach(function(line,idx){
+                getLines().forEach(function(line,idx){
                     if(SECRET_ASSIGN_RE.test(line)&&!line.includes('process.env')&&!line.includes('config.')){
                         issues.push({severity:'high',title:'Hardcoded Secret',file:f.name,path:f.path,line:idx+1,desc:'Credentials should never be hardcoded. Use environment variables or a secrets manager.',code:line.trim().substring(0,80)});
                     }
@@ -1929,9 +1929,9 @@ const Parser={
                 issues.push({severity:'high',title:'XSS Vulnerability',file:f.name,path:f.path,desc:'Direct HTML injection can lead to XSS attacks. Sanitize user input.',code:''});
             }
             if(scanContent.includes('eval(')){
-                if(!lines)lines=scanContent.split('\n');
-                var evalLine=lines.findIndex(function(l){return l.includes('eval(');});
-                issues.push({severity:'medium',title:'Dynamic Code Execution',file:f.name,path:f.path,line:evalLine+1,desc:'eval() executes arbitrary code. Avoid if possible or validate input strictly.',code:evalLine>=0?lines[evalLine].trim().substring(0,80):''});
+                var evalLines=getLines();
+                var evalLine=evalLines.findIndex(function(l){return l.includes('eval(');});
+                issues.push({severity:'medium',title:'Dynamic Code Execution',file:f.name,path:f.path,line:evalLine+1,desc:'eval() executes arbitrary code. Avoid if possible or validate input strictly.',code:evalLine>=0?evalLines[evalLine].trim().substring(0,80):''});
             }
             if(scanContent.match(/\b(?:new\s+)?Function\s*\(/)){
                 issues.push({severity:'medium',title:'Function Constructor',file:f.name,path:f.path,desc:'Function constructor is similar to eval(). Consider alternatives.',code:''});
@@ -1975,12 +1975,14 @@ const Parser={
             if(isPyFile&&scanContent){
                 // eval() and exec() - arbitrary code execution
                 if(scanContent.match(/\beval\s*\(/)){
-                    var evalLine=lines.findIndex(function(l){return l.match(/\beval\s*\(/);});
-                    issues.push({severity:'high',title:'Python eval()',file:f.name,path:f.path,line:evalLine>=0?evalLine+1:undefined,desc:'eval() executes arbitrary Python code. Use ast.literal_eval() for safe parsing.',code:evalLine>=0?lines[evalLine].trim().substring(0,80):''});
+                    var pyEvalLines=getLines();
+                    var evalLine=pyEvalLines.findIndex(function(l){return l.match(/\beval\s*\(/);});
+                    issues.push({severity:'high',title:'Python eval()',file:f.name,path:f.path,line:evalLine>=0?evalLine+1:undefined,desc:'eval() executes arbitrary Python code. Use ast.literal_eval() for safe parsing.',code:evalLine>=0?pyEvalLines[evalLine].trim().substring(0,80):''});
                 }
                 if(scanContent.match(/\bexec\s*\(/)){
-                    var execLine=lines.findIndex(function(l){return l.match(/\bexec\s*\(/);});
-                    issues.push({severity:'high',title:'Python exec()',file:f.name,path:f.path,line:execLine>=0?execLine+1:undefined,desc:'exec() executes arbitrary Python code. This is almost always a security risk.',code:execLine>=0?lines[execLine].trim().substring(0,80):''});
+                    var pyExecLines=getLines();
+                    var execLine=pyExecLines.findIndex(function(l){return l.match(/\bexec\s*\(/);});
+                    issues.push({severity:'high',title:'Python exec()',file:f.name,path:f.path,line:execLine>=0?execLine+1:undefined,desc:'exec() executes arbitrary Python code. This is almost always a security risk.',code:execLine>=0?pyExecLines[execLine].trim().substring(0,80):''});
                 }
                 // pickle - deserialization attacks
                 if(scanContent.match(/\bpickle\.load/)||scanContent.match(/\bunpickle/)){
@@ -1992,8 +1994,9 @@ const Parser={
                 }
                 // os.system / os.popen - command injection
                 if(scanContent.match(/\bos\.system\s*\(/)||scanContent.match(/\bos\.popen\s*\(/)){
-                    var osLine=lines.findIndex(function(l){return l.match(/\bos\.(system|popen)\s*\(/);});
-                    issues.push({severity:'high',title:'OS Command Execution',file:f.name,path:f.path,line:osLine>=0?osLine+1:undefined,desc:'os.system()/os.popen() are vulnerable to command injection. Use subprocess with shell=False.',code:osLine>=0?lines[osLine].trim().substring(0,80):''});
+                    var pyOsLines=getLines();
+                    var osLine=pyOsLines.findIndex(function(l){return l.match(/\bos\.(system|popen)\s*\(/);});
+                    issues.push({severity:'high',title:'OS Command Execution',file:f.name,path:f.path,line:osLine>=0?osLine+1:undefined,desc:'os.system()/os.popen() are vulnerable to command injection. Use subprocess with shell=False.',code:osLine>=0?pyOsLines[osLine].trim().substring(0,80):''});
                 }
                 // __import__ - dynamic imports
                 if(scanContent.match(/__import__\s*\(/)){

@@ -890,6 +890,7 @@ function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS, cwd =
 export async function invokeIsolatedSecondOpinion({
   binPath,
   preset,
+  effort = null,
   fullPrompt,
   leakLabel,
   timeoutMs,
@@ -905,10 +906,12 @@ export async function invokeIsolatedSecondOpinion({
     fs.writeFileSync(promptFile, fullPrompt, { encoding: 'utf8', mode: 0o600 });
     const resolvedBin = path.isAbsolute(binPath) || !fs.existsSync(binPath) ? binPath : path.resolve(binPath);
     const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
+    const safeEffort = typeof effort === 'string' && effort.trim() ? effort.trim().toLowerCase() : '';
     const args = [
       resolvedBin,
       '--preset',
       preset,
+      ...(safeEffort && safeEffort !== 'ultra' ? ['--effort', safeEffort] : []),
       '--prompt-file',
       promptFile,
       '--cwd',
@@ -1258,6 +1261,7 @@ export async function runSecondOpinionAdapter({
     const runResult = await invokeIsolatedSecondOpinion({
       binPath,
       preset: effectivePreset,
+      effort: effectiveEffort,
       fullPrompt: fullHunterPrompt,
       leakLabel: 'second-opinion-prompt-file',
       timeoutMs,
@@ -1429,6 +1433,7 @@ export async function runSecondOpinionAdapter({
       const verRun = await invokeIsolatedSecondOpinion({
         binPath,
         preset: effectiveVerifierPreset,
+        effort: effectiveVerifierEffort,
         fullPrompt: fullVerifierPrompt,
         leakLabel: 'second-opinion-verifier-prompt-file',
         timeoutMs,

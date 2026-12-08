@@ -2014,3 +2014,55 @@ test('round-3 spec fix: Hunter and Verifier packets scrub raw PII while keeping 
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test('round-4 spec fix: Hunter and Verifier pass explicit --effort (Verifier deep @ medium)', async () => {
+  const repoDir = makeTempDir('kaira-llm-effort-');
+  const cacheDir = makeTempDir('kaira-llm-effort-cache-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export function run(x) { return x; }\n', 'utf8');
+    const calls = [];
+    const runner = async (_cmd, args) => {
+      calls.push(args);
+      const pf = args[args.indexOf('--prompt-file') + 1];
+      const promptText = fs.readFileSync(pf, 'utf8');
+      if (promptText.includes('"verdicts"')) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            schemaVersion: 2,
+            verdicts: [{ candidateId: 'cand-1', verdict: 'confirmed', confidence: 'high', remediation: 'Fix.' }],
+          }),
+          stderr: '',
+        };
+      }
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          findings: [{ ruleId: 'llm/logic-bug', file: 'src/app.mjs', line: 1, level: 'warning', confidence: 'high', message: 'Bug' }],
+        }),
+        stderr: '',
+      };
+    };
+
+    await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files: [{ path: 'src/app.mjs', blastScore: 50 }],
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: runner,
+    });
+    assert.equal(calls.length, 2);
+    const hunterEffortIdx = calls[0].indexOf('--effort');
+    assert.ok(hunterEffortIdx >= 0, 'Hunter args must include --effort');
+    assert.equal(calls[0][hunterEffortIdx + 1], 'medium');
+
+    const verifierEffortIdx = calls[1].indexOf('--effort');
+    assert.ok(verifierEffortIdx >= 0, 'Verifier args must include --effort');
+    assert.equal(calls[1][calls[1].indexOf('--preset') + 1], 'deep');
+    assert.equal(calls[1][verifierEffortIdx + 1], 'medium');
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});

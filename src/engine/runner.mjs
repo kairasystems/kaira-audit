@@ -23,7 +23,7 @@ import { astGrepAdapter } from './adapters/ast-grep.mjs';
 import { banditAdapter } from './adapters/bandit.mjs';
 import { clippyAdapter } from './adapters/clippy.mjs';
 import { floorGuardAdapter } from './adapters/floor-guard.mjs';
-import { gitForensicsAdapter } from './adapters/git-forensics.mjs';
+import { gitForensicsAdapter, readHeadTree } from './adapters/git-forensics.mjs';
 import { deduplicateGitleaksFindings, gitleaksAdapter } from './adapters/gitleaks.mjs';
 import { graphAstAdapter } from './adapters/graph-ast.mjs';
 import { hygieneComplianceAdapter } from './adapters/hygiene-compliance.mjs';
@@ -450,6 +450,7 @@ export async function runAudit(options = {}) {
       allRefs: options.allRefs,
     });
     headBlobOids = gfRes.headBlobOids || null;
+    headFilePaths = gfRes.headFilePaths || null;
     if (gfRes.partialHistory) partialHistory = true;
     const gfRequiredFail = Boolean((gfRes.skippedNonGit || gfRes.failed) && required.has('git-forensics'));
     if (gfRequiredFail) executionError = true;
@@ -469,21 +470,10 @@ export async function runAudit(options = {}) {
       const rev = (headRevRes.stdout || '').trim();
       if (rev) headCommitSha = rev;
     }
-    const lsTreeRes = await runHardenedGit(['ls-tree', '-r', '-z', 'HEAD'], repoRoot, 10000);
-    if (lsTreeRes && lsTreeRes.exitCode === 0 && lsTreeRes.stdout) {
-      const paths = new Set();
-      const oids = headBlobOids instanceof Set ? new Set(headBlobOids) : new Set();
-      for (const entry of lsTreeRes.stdout.split('\0')) {
-        if (!entry) continue;
-        const tabIdx = entry.indexOf('\t');
-        if (tabIdx <= 0) continue;
-        const parts = entry.slice(0, tabIdx).split(' ');
-        if (parts[1] === 'blob' && parts[2]) oids.add(parts[2]);
-        const rel = entry.slice(tabIdx + 1).replace(/\\/g, '/');
-        if (rel) paths.add(rel);
-      }
-      headFilePaths = paths;
-      headBlobOids = oids;
+    if (!(headBlobOids instanceof Set) || !(headFilePaths instanceof Set)) {
+      const headTree = await readHeadTree(repoRoot);
+      headBlobOids = new Set(headTree.headBlobs.keys());
+      headFilePaths = headTree.headFilePaths;
     }
   }
 
