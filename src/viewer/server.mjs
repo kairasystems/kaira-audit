@@ -160,7 +160,7 @@ export async function loadBundleFromDir(bundleDir) {
   if (ledgerExists) {
     try {
       coverageLedger = await readJsonFileSafe(ledgerPath, {
-        ...ARTIFACT_JSON_LIMITS,
+        ...CONFIG_JSON_LIMITS,
         label: 'coverage-ledger.json',
       });
     } catch (err) {

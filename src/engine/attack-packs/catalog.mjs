@@ -11,12 +11,12 @@ export const ATTACK_PACK_IDS = Object.freeze([
   'DESKTOP-MOBILE-AND-LOCAL-IPC',
 ]);
 
-const WEB_PATH_RE = /(?:^|\/)(?:routes?|controllers?|api|endpoints?|handlers?|middleware|server)\/|(?:^|\/)server\.(?:m?js|cjs|ts|py)$/i;
-const CLIENT_PATH_RE = /(?:^|\/)index\.html$|\.(?:jsx|tsx|vue|svelte)$/i;
+export const WEB_PATH_RE = /(?:^|\/)(?:routes?|controllers?|api|endpoints?|handlers?|middleware|server)\/|(?:^|\/)server\.(?:m?js|cjs|ts|py)$/i;
+export const CLIENT_PATH_RE = /(?:^|\/)index\.html$|\.(?:jsx|tsx|vue|svelte)$/i;
 const AI_PATH_RE = /second-opinion|mcp\.json|SKILL\.md|AGENTS\.md|GEMINI\.md|CLAUDE\.md/i;
-const CLOUD_PATH_RE =
+export const CLOUD_PATH_RE =
   /(?:^|\/)(?:\.github\/workflows\/|\.forgejo\/workflows\/|Dockerfile|docker-compose[^/]*\.ya?ml|k8s\/|helm\/|vercel\.json|netlify\.toml|wrangler\.toml|fly\.toml)|\.tf$/i;
-const LOCAL_IPC_PATH_RE = /(?:^|\/)(?:cli|bin|viewer|ipc|electron|tauri)\/|process-utils/i;
+export const LOCAL_IPC_PATH_RE = /(?:^|\/)(?:cli|bin|viewer|ipc|electron|tauri)\/|process-utils/i;
 
 export const ATTACK_PACKS = Object.freeze([
   Object.freeze({

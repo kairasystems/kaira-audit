@@ -84,7 +84,7 @@ export function detectArchetypes(repoRoot, files, options = {}) {
   }));
 
   const rootPkgFiles = normalizedFiles.filter((f) => f.path === 'package.json');
-  const rootPkg = rootPkgFiles.length > 0 ? parseJsonSafe(rootPkgFiles[0].content) : null;
+  const rootPkg = rootPkgFiles.length > 0 ? parseJsonSafeLocal(rootPkgFiles[0].content) : null;
   const hasWorkspaces =
     Boolean(rootPkg && rootPkg.workspaces) ||
     normalizedFiles.some((f) => f.path === 'pnpm-workspace.yaml') ||

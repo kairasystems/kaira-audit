@@ -94,6 +94,14 @@ test('gitleaksAdapter builds zero-shell dir/git args, strips raw secrets in RAM,
   assert.equal(dedupedForensics.length, 1);
   assert.equal(dedupedForensics[0].path, 'src/config.js');
 
+  // Forensics mode must also deduplicate live HEAD secrets matched on (uri, line) even when Commit SHA is set
+  const dedupedHeadForensics = deduplicateGitleaksFindings(normalizedForensics, {
+    profile: 'forensics',
+    secretFindings: [{ path: 'src/other.js', line: 9 }],
+  });
+  assert.equal(dedupedHeadForensics.length, 1);
+  assert.equal(dedupedHeadForensics[0].path, 'src/config.js');
+
   // End-to-end runner deduplication check in deep profile
   const repoDir = await mkdtemp(join(tmpdir(), 'kaira-gitleaks-runner-'));
   t.after(() => rm(repoDir, { recursive: true, force: true }));

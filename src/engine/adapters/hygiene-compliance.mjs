@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { join } from 'node:path';
 import { collectRepoFiles } from '../fs/collect.mjs';
 import { isOversized, isTestFile } from '../graph/parsers.mjs';
 import { CONFIG_JSON_LIMITS, escapeDiagnosticText, parseJsonSafe } from '../json-safety.mjs';
@@ -361,10 +362,12 @@ export const hygieneComplianceAdapter = {
   async run({ repoRoot, excludePatterns = [] } = {}) {
     const entries = collectRepoFiles(repoRoot, { excludePatterns });
     const files = [];
+    let hasVendorDir = false;
     for (const entry of entries) {
       const isRootManifest = entry.path === 'package.json' || LICENSE_FILE_RE.test(entry.path) || NOTICE_FILE_RE.test(entry.path);
       const isVendorEntry = entry.path.startsWith('vendor/');
       if (isVendorEntry) {
+        hasVendorDir = true;
         files.push({ path: entry.path, content: '' });
         continue;
       }
@@ -381,6 +384,16 @@ export const hygieneComplianceAdapter = {
         path: entry.path,
         content: buf.toString('utf8'),
       });
+    }
+    if (!hasVendorDir) {
+      try {
+        const vendorStat = await fs.stat(join(repoRoot, 'vendor'));
+        if (vendorStat.isDirectory()) {
+          files.push({ path: 'vendor/', content: '' });
+        }
+      } catch (err) {
+        void err;
+      }
     }
     return {
       findings: scanHygieneCompliance(files),

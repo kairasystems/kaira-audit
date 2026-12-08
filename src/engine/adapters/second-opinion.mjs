@@ -626,10 +626,15 @@ export function parseAndGroundLlmResponse(
     let level = rawLevel === 'note' ? 'note' : 'warning';
     if (!inRange) level = 'note';
 
-    let candidateId = `cand-${grounded.length + 1}`;
+    let candidateId = '';
     if (typeof raw.candidateId === 'string' && raw.candidateId.trim()) {
       const cleaned = scrubString(raw.candidateId.trim()).slice(0, 64);
       if (cleaned && !seenIds.has(cleaned)) candidateId = cleaned;
+    }
+    if (!candidateId) {
+      let seq = grounded.length + 1;
+      while (seenIds.has(`cand-${seq}`)) seq += 1;
+      candidateId = `cand-${seq}`;
     }
     seenIds.add(candidateId);
 
@@ -1385,7 +1390,7 @@ export async function runSecondOpinionAdapter({
 
   // Stage 2: Priority-sorted Independent Verifier batches
   const sortedCandidates = sortCandidatesForVerification(hunterFindings);
-  const maxVerifierBatches = Math.max(0, effectiveMaxCalls - 1);
+  const maxVerifierBatches = Math.max(0, effectiveMaxCalls - callsUsed);
   const maxVerifiableCount = maxVerifierBatches * effectiveBatchSize;
   const toVerify = sortedCandidates.slice(0, maxVerifiableCount);
   const overflow = sortedCandidates.slice(maxVerifiableCount);

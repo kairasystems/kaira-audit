@@ -400,3 +400,11 @@ test('graphAstAdapter runs headlessly on kaira-audit itself with zero false-posi
   );
   assert.equal(result.analysis.layerViolations.length, 0);
 });
+
+test('detectArchetypes tolerates malformed root package.json without throwing', () => {
+  const info = detectArchetypes(null, [
+    { path: 'package.json', content: '{bad-json' },
+    { path: 'cli/run.mjs', content: '#!/usr/bin/env node\n' },
+  ]);
+  assert.ok(info.archetypes.includes('cli'));
+});

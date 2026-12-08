@@ -1,6 +1,6 @@
 import { ATTACK_PACK_IDS } from './attack-packs/catalog.mjs';
 import {
-  ARTIFACT_JSON_LIMITS,
+  CONFIG_JSON_LIMITS,
   JsonSafetyError,
   escapeDiagnosticText,
   isWindowsReservedDeviceName,
@@ -330,7 +330,7 @@ export function assertValidCoverageLedger(ledger, contextLabel = 'coverage-ledge
  */
 export function parseAndValidateCoverageLedger(rawInput, options = {}) {
   const label = options.label || 'coverage-ledger.json';
-  const parsed = parseJsonSafe(rawInput, { ...ARTIFACT_JSON_LIMITS, ...options, label });
+  const parsed = parseJsonSafe(rawInput, { ...CONFIG_JSON_LIMITS, ...options, label });
   return assertValidCoverageLedger(parsed, label);
 }
 
@@ -341,7 +341,7 @@ export async function readCoverageLedgerFile(filePath, options = {}) {
   const label = options.label || filePath;
   let parsed;
   try {
-    parsed = await readJsonFileSafe(filePath, { ...ARTIFACT_JSON_LIMITS, ...options, label });
+    parsed = await readJsonFileSafe(filePath, { ...CONFIG_JSON_LIMITS, ...options, label });
   } catch (err) {
     if (err instanceof JsonSafetyError) throw err;
     throw new LedgerValidationError(`Could not read ${label}: ${err.message}`);

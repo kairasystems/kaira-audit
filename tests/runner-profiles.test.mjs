@@ -157,3 +157,22 @@ test('runAudit runs unicode-smuggle and agent-surface in fast profile and surfac
   assert.equal(agentRun.results[0].level, 'error');
   assert.ok(agentRun.results[0].properties.kaira.exposureCues.includes('ai-agent'));
 });
+
+test('missing optional binary does not enter executedAdapters or mark coverage packs covered', async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), 'kaira-missing-opt-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await writeFile(join(repo, 'Dockerfile'), 'FROM node:20-alpine\n', 'utf8');
+
+  const res = await runAudit({
+    repoRoot: repo,
+    outDir: join(repo, '.kaira-audit'),
+    profile: 'deep',
+    skipAdapters: ['secrets', 'gitleaks', 'hygiene-compliance', 'ast-grep', 'floor-guard'],
+    pathEnv: '',
+  });
+  assert.equal(res.exitCode, 0);
+  const cloudUnit = res.coverageLedger.units.find((u) => u.attackClass === 'CLOUD-AND-DEPLOYMENT');
+  assert.ok(cloudUnit);
+  assert.equal(cloudUnit.status, 'planned');
+  assert.equal(cloudUnit.evidenceKind, 'none');
+});

@@ -222,3 +222,18 @@ test('hygieneComplianceAdapter runs in deep profile and emits zero findings on k
   assert.ok(run, 'expected hygiene-compliance SARIF run');
   assert.equal(run.results.length, 0, `unexpected findings on self-scan: ${JSON.stringify(run.results)}`);
 });
+
+test('hygieneComplianceAdapter.run detects vendor/ on disk and flags missing THIRD_PARTY_NOTICES.md', async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), 'kaira-hygiene-vendor-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await mkdir(join(repo, 'vendor'), { recursive: true });
+  await writeFile(join(repo, 'vendor', 'lib.js'), 'export const v = 1;\n', 'utf8');
+  await writeFile(join(repo, 'package.json'), JSON.stringify({ name: 'demo', license: 'MIT' }), 'utf8');
+  await writeFile(join(repo, 'LICENSE'), 'MIT License\n', 'utf8');
+
+  const res = await hygieneComplianceAdapter.run({ repoRoot: repo });
+  assert.ok(
+    res.findings.some((f) => f.ruleId === 'compliance/missing-third-party-notices'),
+    `expected missing-third-party-notices, got: ${JSON.stringify(res.findings)}`
+  );
+});

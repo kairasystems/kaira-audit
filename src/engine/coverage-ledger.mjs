@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { ATTACK_PACKS, selectApplicableAttackPacks } from './attack-packs/catalog.mjs';
+import {
+  ATTACK_PACKS,
+  CLIENT_PATH_RE,
+  CLOUD_PATH_RE,
+  LOCAL_IPC_PATH_RE,
+  WEB_PATH_RE,
+  selectApplicableAttackPacks,
+} from './attack-packs/catalog.mjs';
 import { isTestFile } from './graph/parsers.mjs';
 import { isWindowsReservedDeviceName } from './json-safety.mjs';
 import { LEDGER_SCHEMA_VERSION, assertValidCoverageLedger } from './ledger-validator.mjs';
@@ -11,12 +18,7 @@ const MAX_STARTING_PATHS = 25;
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 const SUPPLY_FILE_RE = /(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.(?:toml|lock)|pyproject\.toml|requirements\.txt|go\.(?:mod|sum)|\.gitmodules)$/i;
-const WEB_FILE_RE = /(?:^|\/)(?:routes?|controllers?|api|endpoints?|handlers?|middleware|server)\/|(?:^|\/)server\.(?:m?js|cjs|ts|py)$/i;
-const CLIENT_FILE_RE = /(?:^|\/)index\.html$|\.(?:jsx|tsx|vue|svelte)$/i;
-const CLOUD_FILE_RE =
-  /(?:^|\/)(?:\.github\/workflows\/|\.forgejo\/workflows\/|Dockerfile|docker-compose[^/]*\.ya?ml|k8s\/|helm\/|vercel\.json|netlify\.toml|wrangler\.toml|fly\.toml)|\.tf$/i;
 const DATA_FILE_RE = /(?:^|\/)(?:db|data|models?|stores?|schemas?|migrations?|storage|secrets?|auth|config|ratchet|redaction)/i;
-const LOCAL_IPC_FILE_RE = /(?:^|\/)(?:cli|bin|viewer|ipc|electron|tauri)\/|process-utils/i;
 
 function normalizePosixPath(p) {
   return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
@@ -80,9 +82,9 @@ function selectPackStartingPaths(packId, { repoFilePaths, graphFiles, entrypoint
 
   let candidates = [];
   if (packId === 'WEB-PROTOCOL-AND-AUTH') {
-    candidates = [...allNonTest.filter((p) => WEB_FILE_RE.test(p)), ...entryList];
+    candidates = [...allNonTest.filter((p) => WEB_PATH_RE.test(p)), ...entryList];
   } else if (packId === 'CLIENT-SIDE') {
-    candidates = allNonTest.filter((p) => CLIENT_FILE_RE.test(p));
+    candidates = allNonTest.filter((p) => CLIENT_PATH_RE.test(p));
   } else if (packId === 'SUPPLY-CHAIN-AND-RELEASE') {
     candidates = [...allNonTest.filter((p) => SUPPLY_FILE_RE.test(p)), ...agentList];
   } else if (packId === 'AI-AND-LLM') {
@@ -91,7 +93,7 @@ function selectPackStartingPaths(packId, { repoFilePaths, graphFiles, entrypoint
       ...allNonTest.filter((p) => /second-opinion|llm-cache|attack-packs/i.test(p)),
     ];
   } else if (packId === 'CLOUD-AND-DEPLOYMENT') {
-    candidates = allNonTest.filter((p) => CLOUD_FILE_RE.test(p));
+    candidates = allNonTest.filter((p) => CLOUD_PATH_RE.test(p));
   } else if (packId === 'DATA-ISOLATION-AND-LIFECYCLE') {
     candidates = allNonTest.filter((p) => DATA_FILE_RE.test(p));
     if (candidates.length === 0) candidates = allNonTest.slice(0, 8);
@@ -102,7 +104,7 @@ function selectPackStartingPaths(packId, { repoFilePaths, graphFiles, entrypoint
     ];
     if (candidates.length === 0) candidates = allNonTest.slice(0, 8);
   } else if (packId === 'DESKTOP-MOBILE-AND-LOCAL-IPC') {
-    candidates = [...allNonTest.filter((p) => LOCAL_IPC_FILE_RE.test(p)), ...entryList];
+    candidates = [...allNonTest.filter((p) => LOCAL_IPC_PATH_RE.test(p)), ...entryList];
   }
 
   return Array.from(new Set(candidates)).sort((a, b) => a.localeCompare(b)).slice(0, MAX_STARTING_PATHS);
@@ -182,6 +184,13 @@ function applyCarryForward(unit, priorUnit) {
       return {
         ...unit,
         priorStatus: isConfirmed ? 'prior_confirmed_same_source' : 'prior_covered_same_source',
+      };
+    }
+    if (unit.evidenceKind === 'llm-verified') {
+      return {
+        ...unit,
+        priorStatus: isConfirmed ? 'prior_confirmed_changed_source' : 'prior_covered_changed_source',
+        note: 'Source hash changed since prior ledger; current LLM verification retained.',
       };
     }
     const reopenedStatus = unit.findingFingerprints.length > 0 ? 'candidate' : 'planned';

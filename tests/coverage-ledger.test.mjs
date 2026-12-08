@@ -567,3 +567,62 @@ test('CLI scan emits 4-file bundle, supports --prior-ledger SHA-256 carry-forwar
   const notices = await readFile(join(repoRootDir, 'THIRD_PARTY_NOTICES.md'), 'utf8');
   assert.match(notices, /cloudflare\/security-audit-skill/i);
 });
+
+test('applyCarryForward preserves current llm-verified status on changed source and ledger parser enforces 5 MiB cap', async (t) => {
+  const tempRepo = await mkdtemp(join(tmpdir(), 'kaira-ledger-llm-carry-'));
+  t.after(() => rm(tempRepo, { recursive: true, force: true }));
+
+  await mkdir(join(tempRepo, 'cli'), { recursive: true });
+  await writeFile(join(tempRepo, 'package.json'), JSON.stringify({ name: 'demo', bin: './cli/main.mjs' }), 'utf8');
+  await writeFile(join(tempRepo, 'cli', 'main.mjs'), 'export function main() { return 1; }\n', 'utf8');
+
+  const priorLedger = await buildCoverageLedger({
+    repoRoot: tempRepo,
+    profile: 'llm',
+    repoFilePaths: ['package.json', 'cli/main.mjs'],
+    archetypes: ['cli'],
+    executedAdapters: ['graph-ast'],
+    findings: [
+      {
+        adapterId: 'second-opinion',
+        ruleId: 'llm/logic-bug',
+        attackClass: 'DESKTOP-MOBILE-AND-LOCAL-IPC',
+        verdict: 'confirmed',
+        path: 'cli/main.mjs',
+        fingerprint: 'a'.repeat(64),
+      },
+    ],
+  });
+  const priorUnit = priorLedger.units.find((u) => u.attackClass === 'DESKTOP-MOBILE-AND-LOCAL-IPC');
+  assert.equal(priorUnit.status, 'covered');
+  assert.equal(priorUnit.evidenceKind, 'llm-verified');
+
+  // Edit source so startingPathHashes mismatch, while current run performs fresh llm-verified check
+  await writeFile(join(tempRepo, 'cli', 'main.mjs'), 'export function main() { return 2; }\n', 'utf8');
+  const currentLedger = await buildCoverageLedger({
+    repoRoot: tempRepo,
+    profile: 'llm',
+    repoFilePaths: ['package.json', 'cli/main.mjs'],
+    archetypes: ['cli'],
+    executedAdapters: ['graph-ast'],
+    priorLedger,
+    findings: [
+      {
+        adapterId: 'second-opinion',
+        ruleId: 'llm/logic-bug',
+        attackClass: 'DESKTOP-MOBILE-AND-LOCAL-IPC',
+        verdict: 'confirmed',
+        path: 'cli/main.mjs',
+        fingerprint: 'b'.repeat(64),
+      },
+    ],
+  });
+  const currentUnit = currentLedger.units.find((u) => u.attackClass === 'DESKTOP-MOBILE-AND-LOCAL-IPC');
+  assert.equal(currentUnit.status, 'covered');
+  assert.equal(currentUnit.evidenceKind, 'llm-verified');
+  assert.equal(currentUnit.priorStatus, 'prior_confirmed_changed_source');
+
+  // 5 MiB CONFIG_JSON_LIMITS cap enforcement
+  const oversized = '{"pad":"' + 'x'.repeat(5 * 1024 * 1024 + 64) + '"}';
+  assert.throws(() => parseAndValidateCoverageLedger(oversized), /exceeds maxInputBytes/i);
+});

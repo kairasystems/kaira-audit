@@ -32,7 +32,7 @@ export function deduplicateGitleaksFindings(
     if (profile === 'forensics') {
       if (f.blob_oid && forensicKeys.has(`${f.blob_oid}:${uri}:${line}`)) return false;
       if (f.commit_sha && forensicKeys.has(`${f.commit_sha}:${uri}:${line}`)) return false;
-      if (f.in_head !== false && secretKeys.has(`${uri}:${line}`)) return false;
+      if (secretKeys.has(`${uri}:${line}`)) return false;
       return true;
     }
     return !secretKeys.has(`${uri}:${line}`);
@@ -98,7 +98,9 @@ export const gitleaksAdapter = {
       const column = Number.isInteger(item?.StartColumn) && item.StartColumn > 0 ? item.StartColumn : 1;
       const commitSha = typeof item?.Commit === 'string' && item.Commit.trim() ? item.Commit.trim() : null;
       const blobOid = typeof item?.BlobOID === 'string' && item.BlobOID.trim() ? item.BlobOID.trim() : null;
-      const inHead = !isForensics ? true : !commitSha;
+      const inHead = !isForensics
+        ? true
+        : Boolean(context?.headCommitSha && commitSha === context.headCommitSha) || !commitSha;
 
       return redactFinding({
         adapterId: 'gitleaks',

@@ -1882,3 +1882,80 @@ test('v2.3 slice 4: SARIF codeFlows, coverage-ledger verdict/rejected sync, --fa
     fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 });
+
+test('two-axis fixes: Hunter cache hit leaves maxCalls=1 budget for Verifier and candidateId fallback avoids collisions', async () => {
+  const repoDir = makeTempDir('kaira-llm-budget-');
+  const cacheDir = makeTempDir('kaira-llm-budget-cache-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export function run(x) { return x; }\n', 'utf8');
+    const files = [{ path: 'src/app.mjs', blastScore: 50 }];
+
+    // 1. Unique candidateId fallback when raw[0] explicitly claims 'cand-2'
+    const parsed = parseAndGroundLlmResponse(
+      JSON.stringify({
+        findings: [
+          { candidateId: 'cand-2', ruleId: 'llm/logic-bug', file: 'src/app.mjs', line: 1, level: 'warning', confidence: 'high', message: 'First' },
+          { ruleId: 'llm/logic-bug', file: 'src/app.mjs', line: 1, level: 'warning', confidence: 'high', message: 'Second' },
+        ],
+      }),
+      new Map([['src/app.mjs', { path: 'src/app.mjs', content: 'export function run(x) { return x; }\n', lines: 1 }]])
+    );
+    assert.equal(parsed.findings.length, 2);
+    assert.notEqual(parsed.findings[0].candidateId, parsed.findings[1].candidateId);
+
+    // 2. Warm Hunter cache + maxCalls=1 -> Verifier still gets 1 batch call
+    let stageCalls = 0;
+    const warmHunterRunner = async (_cmd, args) => {
+      stageCalls += 1;
+      const pf = args[args.indexOf('--prompt-file') + 1];
+      const promptText = fs.readFileSync(pf, 'utf8');
+      if (promptText.includes('"verdicts"')) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            schemaVersion: 2,
+            verdicts: [{ candidateId: 'cand-1', verdict: 'confirmed', confidence: 'high', remediation: 'Fix it.' }],
+          }),
+          stderr: '',
+        };
+      }
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          findings: [
+            { ruleId: 'llm/logic-bug', file: 'src/app.mjs', line: 1, level: 'warning', confidence: 'high', message: 'Bug' },
+          ],
+        }),
+        stderr: '',
+      };
+    };
+
+    // Seed Hunter cache first with maxCalls=1 (Hunter runs, Verifier skipped for budget)
+    const first = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      cacheDir,
+      maxCalls: 1,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: warmHunterRunner,
+    });
+    assert.equal(stageCalls, 1);
+    assert.equal(first.llmMeta.verdicts.needs_validation, 1);
+
+    // Second run with maxCalls=1 hits Hunter cache (0 callsUsed), leaving budget for Verifier
+    const second = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      cacheDir,
+      maxCalls: 1,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: warmHunterRunner,
+    });
+    assert.equal(stageCalls, 2);
+    assert.equal(second.llmMeta.verdicts.confirmed, 1);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});

@@ -507,6 +507,7 @@ export async function runAudit(options = {}) {
           adapterId: adapter.id,
           toolName: `kaira-audit/${adapter.id}`,
           executionSuccessful: true,
+          skipped: true,
           notifications: [{ level: 'note', message: `${adapter.id} binary not found on PATH (optional); skipped` }],
           findings: [],
         });
@@ -671,6 +672,7 @@ export async function runAudit(options = {}) {
       adapterId: 'second-opinion',
       toolName: 'kaira-audit/second-opinion',
       executionSuccessful: !llmRequiredFail && llmRes.status !== 'error',
+      skipped: llmRes.status === 'skipped' || Boolean(llmRes.dryRun),
       notifications: llmNotifs,
       findings: (llmRes.findings || []).map((f) => ({
         ...f,
@@ -712,7 +714,7 @@ export async function runAudit(options = {}) {
   const failedAdapters = [];
   for (const run of processedRuns) {
     if (run.executionSuccessful === false) failedAdapters.push(run.adapterId);
-    else executedAdapters.push(run.adapterId);
+    else if (!run.skipped) executedAdapters.push(run.adapterId);
   }
 
   const coverageLedger = await buildCoverageLedger({
