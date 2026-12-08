@@ -3,6 +3,12 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path, { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  ARTIFACT_JSON_LIMITS,
+  CONFIG_JSON_LIMITS,
+  escapeDiagnosticText,
+  readJsonFileSafe,
+} from '../engine/json-safety.mjs';
 import { assertSecretSafePayload } from '../engine/redaction.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +32,7 @@ const MIME_TYPES = {
 
 export class ViewerBundleError extends Error {
   constructor(message) {
-    super(message);
+    super(escapeDiagnosticText(message));
     this.name = 'ViewerBundleError';
     this.exitCode = 2;
   }
@@ -105,9 +111,9 @@ export async function loadBundleFromDir(bundleDir) {
   let sarif;
   let graph;
   try {
-    manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-    sarif = JSON.parse(await fs.readFile(sarifPath, 'utf8'));
-    graph = JSON.parse(await fs.readFile(graphPath, 'utf8'));
+    manifest = await readJsonFileSafe(manifestPath, { ...CONFIG_JSON_LIMITS, label: 'manifest.json' });
+    sarif = await readJsonFileSafe(sarifPath, { ...ARTIFACT_JSON_LIMITS, label: 'findings.sarif.json' });
+    graph = await readJsonFileSafe(graphPath, { ...ARTIFACT_JSON_LIMITS, label: 'graph.json' });
   } catch (err) {
     throw new ViewerBundleError(`Could not load Audit Bundle from ${root}: ${err.message}`);
   }

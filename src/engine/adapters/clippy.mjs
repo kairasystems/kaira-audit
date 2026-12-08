@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
 
+import { CONFIG_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
 import { toRepoPosix } from './shared.mjs';
 
 export const clippyAdapter = {
@@ -29,8 +30,9 @@ export const clippyAdapter = {
       if (!line) continue;
       let entry;
       try {
-        entry = JSON.parse(line);
-      } catch {
+        entry = parseJsonSafe(line, { ...CONFIG_JSON_LIMITS, label: 'clippy' });
+      } catch (err) {
+        void err;
         continue;
       }
       if (entry.reason !== 'compiler-message' || !entry.message) continue;

@@ -6,6 +6,7 @@ import path, { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { discoverSecondOpinionBin } from './adapters/second-opinion.mjs';
+import { CONFIG_JSON_LIMITS, readJsonFileSafe } from './json-safety.mjs';
 import { findBinaryOnPath } from './process-utils.mjs';
 
 export { findBinaryOnPath };
@@ -44,7 +45,10 @@ async function checkVendorAssets(packageRoot, verifyHashes) {
   const manifestPath = join(vendorRoot, 'manifest.json');
   let manifest;
   try {
-    manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest = await readJsonFileSafe(manifestPath, {
+      ...CONFIG_JSON_LIMITS,
+      label: 'vendor/manifest.json',
+    });
   } catch (err) {
     return {
       ok: false,

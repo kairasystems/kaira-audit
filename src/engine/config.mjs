@@ -1,6 +1,11 @@
 import fs from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  CONFIG_JSON_LIMITS,
+  assertSafeIdentifier,
+  escapeDiagnosticText,
+  readJsonFileSafe,
+} from './json-safety.mjs';
 
 export const DEFAULT_CONFIG_FILE = '.kaira-audit.json';
 
@@ -10,7 +15,7 @@ const VALID_FAIL_ON = new Set(['error', 'warning', 'note', 'none']);
 
 export class ConfigValidationError extends Error {
   constructor(message) {
-    super(message);
+    super(escapeDiagnosticText(message));
     this.name = 'ConfigValidationError';
     this.exitCode = 2;
   }
@@ -52,7 +57,10 @@ export async function loadRepoConfig(repoRoot, options = {}) {
 
   let parsed;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    parsed = await readJsonFileSafe(filePath, {
+      ...CONFIG_JSON_LIMITS,
+      label: '.kaira-audit.json',
+    });
   } catch (err) {
     throw new ConfigValidationError(`Corrupt .kaira-audit.json (${filePath}): ${err.message}`);
   }
@@ -82,6 +90,11 @@ export async function loadRepoConfig(repoRoot, options = {}) {
       throw new ConfigValidationError(`Invalid "adapters" in ${filePath}: expected object`);
     }
     for (const [id, entry] of Object.entries(parsed.adapters)) {
+      try {
+        assertSafeIdentifier(id, 'adapter ID');
+      } catch (err) {
+        throw new ConfigValidationError(err.message);
+      }
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
         throw new ConfigValidationError(`Invalid adapter config for "${id}" in ${filePath}`);
       }
@@ -101,6 +114,11 @@ export async function loadRepoConfig(repoRoot, options = {}) {
           throw new ConfigValidationError(`Invalid adapters.${id}.configPath in ${filePath}: expected non-empty string`);
         }
         const cp = entry.configPath.trim();
+        try {
+          assertSafeIdentifier(cp, `adapters.${id}.configPath`);
+        } catch (err) {
+          throw new ConfigValidationError(err.message);
+        }
         if (cp.startsWith('-') || isAbsolute(cp)) {
           throw new ConfigValidationError(`Invalid adapters.${id}.configPath "${cp}": must be a safe repo-relative path`);
         }

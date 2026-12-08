@@ -8,7 +8,20 @@ export {
   compileExcludePatterns,
   matchesExcludePattern,
 } from './fs/exclude.mjs';
-export { DEFAULT_IGNORES, collectRepoFiles } from './fs/collect.mjs';
+export { DEFAULT_IGNORES, AGENT_HIDDEN_DIRS, collectRepoFiles } from './fs/collect.mjs';
+export {
+  CONFIG_JSON_LIMITS,
+  ARTIFACT_JSON_LIMITS,
+  JsonSafetyError,
+  escapeDiagnosticText,
+  isWindowsReservedDeviceName,
+  assertSafeIdentifier,
+  decodeUtf8Fatal,
+  preflightJsonText,
+  parseJsonSafe,
+  readJsonFileSafe,
+  readJsonFileSafeSync,
+} from './json-safety.mjs';
 export {
   initTreeSitter,
   parseFile,
@@ -37,6 +50,8 @@ export {
   analyzeRepository,
 } from './graph/analyzer.mjs';
 export { graphAstAdapter } from './adapters/graph-ast.mjs';
+export { unicodeSmuggleAdapter, scanUnicodeSmuggling } from './adapters/unicode-smuggle.mjs';
+export { agentSurfaceAdapter, isAgentSurfacePath, scanAgentSurfaceFiles } from './adapters/agent-surface.mjs';
 export { floorGuardAdapter } from './adapters/floor-guard.mjs';
 export { gitForensicsAdapter } from './adapters/git-forensics.mjs';
 export {

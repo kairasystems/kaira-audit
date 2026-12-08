@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { writeFileAtomicSync } from './fs/atomic.mjs';
+import { CONFIG_JSON_LIMITS, readJsonFileSafeSync } from './json-safety.mjs';
 import { assertSecretSafePayload } from './redaction.mjs';
 
 export const LLM_CACHE_SCHEMA_VERSION = 1;
@@ -53,7 +54,7 @@ export function readLlmCache(
 
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+    parsed = readJsonFileSafeSync(targetPath, { ...CONFIG_JSON_LIMITS, label: 'llm-cache' });
   } catch (err) {
     void err;
     return null;

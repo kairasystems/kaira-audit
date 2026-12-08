@@ -1,3 +1,4 @@
+import { CONFIG_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
 import { isTestFile } from './parsers.mjs';
 
 const VALID_ARCHETYPES = new Set(['cli', 'web-frontend', 'backend-service', 'library']);
@@ -9,11 +10,12 @@ const BACKEND_DEPS = [
   'express', 'fastify', 'koa', 'hono', '@nestjs/core', 'restify', 'polka',
 ];
 
-function parseJsonSafe(content) {
+function parseJsonSafeLocal(content) {
   if (!content) return null;
   try {
-    return JSON.parse(content);
-  } catch {
+    return parseJsonSafe(content, { ...CONFIG_JSON_LIMITS, label: 'package.json' });
+  } catch (err) {
+    void err;
     return null;
   }
 }
@@ -21,7 +23,7 @@ function parseJsonSafe(content) {
 function detectFromScope(files) {
   const labels = new Set();
   const pkgFile = files.find((f) => /(^|\/)package\.json$/.test(f.path) && !f.path.includes('node_modules/'));
-  const pkg = pkgFile ? parseJsonSafe(pkgFile.content) : null;
+  const pkg = pkgFile ? parseJsonSafeLocal(pkgFile.content) : null;
 
   if (pkg) {
     const allDeps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}), ...(pkg.peerDependencies || {}) };

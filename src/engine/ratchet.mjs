@@ -1,8 +1,13 @@
 import fs from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { writeFileAtomic } from './fs/atomic.mjs';
 import { compileExcludePatterns, matchesExcludePattern } from './fs/exclude.mjs';
+import {
+  ARTIFACT_JSON_LIMITS,
+  CONFIG_JSON_LIMITS,
+  escapeDiagnosticText,
+  readJsonFileSafe,
+} from './json-safety.mjs';
 import { assertSecretSafePayload, isSecretFinding } from './redaction.mjs';
 
 export const DEFAULT_BASELINE_FILE = '.kaira-audit.baseline.json';
@@ -13,7 +18,7 @@ const LEVEL_RANK = { error: 3, warning: 2, note: 1, none: 99 };
 
 export class BaselineConfigError extends Error {
   constructor(message) {
-    super(message);
+    super(escapeDiagnosticText(message));
     this.name = 'BaselineConfigError';
     this.exitCode = 2;
   }
@@ -41,7 +46,10 @@ export async function loadBaseline(repoRoot, options = {}) {
 
   let parsed;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    parsed = await readJsonFileSafe(filePath, {
+      ...ARTIFACT_JSON_LIMITS,
+      label: 'baseline',
+    });
   } catch (err) {
     throw new BaselineConfigError(`Corrupt baseline JSON (${filePath}): ${err.message}`);
   }
@@ -96,7 +104,10 @@ export async function loadWaivers(repoRoot, options = {}) {
 
   let parsed;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    parsed = await readJsonFileSafe(filePath, {
+      ...CONFIG_JSON_LIMITS,
+      label: 'waivers',
+    });
   } catch (err) {
     throw new BaselineConfigError(`Corrupt waivers JSON (${filePath}): ${err.message}`);
   }

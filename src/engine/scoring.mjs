@@ -54,6 +54,12 @@ export function detectExposureCues(finding, context = {}) {
   if (isTestOrDoc) {
     cues.push('test_or_fixture_dampened');
   }
+  if (
+    finding.adapterId === 'agent-surface' ||
+    (Array.isArray(finding.surfaceCues) && finding.surfaceCues.includes('ai-agent'))
+  ) {
+    cues.push('ai-agent');
+  }
 
   return { cues, inHeadSecret, isTestOrDoc };
 }

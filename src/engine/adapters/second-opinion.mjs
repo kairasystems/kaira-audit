@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
 import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
+import { CONFIG_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
 import { buildScrubbedEnv, findBinaryOnPath, runHardenedGit } from '../process-utils.mjs';
 import { isBinaryBuffer } from './shared.mjs';
 import {
@@ -414,14 +415,17 @@ function extractJsonObject(rawStdout) {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
   const candidate = fenced ? fenced[1].trim() : trimmed;
   try {
-    return JSON.parse(candidate);
+    return parseJsonSafe(candidate, { ...CONFIG_JSON_LIMITS, label: 'second-opinion' });
   } catch (err) {
     void err;
     const start = candidate.indexOf('{');
     const end = candidate.lastIndexOf('}');
     if (start >= 0 && end > start) {
       try {
-        return JSON.parse(candidate.slice(start, end + 1));
+        return parseJsonSafe(candidate.slice(start, end + 1), {
+          ...CONFIG_JSON_LIMITS,
+          label: 'second-opinion',
+        });
       } catch (innerErr) {
         void innerErr;
         return null;

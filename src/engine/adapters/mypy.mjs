@@ -1,3 +1,4 @@
+import { CONFIG_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
 import { toRepoPosix } from './shared.mjs';
 
 const MYPY_MARKERS = new Set(['pyproject.toml', 'mypy.ini', '.mypy.ini', 'setup.cfg']);
@@ -28,8 +29,9 @@ export const mypyAdapter = {
       if (!line) continue;
       let item;
       try {
-        item = JSON.parse(line);
-      } catch {
+        item = parseJsonSafe(line, { ...CONFIG_JSON_LIMITS, label: 'mypy' });
+      } catch (err) {
+        void err;
         continue;
       }
       const sev = String(item.severity || 'error').toLowerCase();

@@ -16,6 +16,8 @@ const cliPath = join(repoRoot, 'cli', 'kaira-audit.mjs');
 test('selectAdapters resolves fast/deep profiles, --with/--skip/--require, and rejects unknown adapters', () => {
   const fast = selectAdapters({ profile: 'fast' });
   assert.ok(fast.selected.includes('graph-ast'));
+  assert.ok(fast.selected.includes('unicode-smuggle'));
+  assert.ok(fast.selected.includes('agent-surface'));
   assert.ok(fast.selected.includes('ast-grep'));
   assert.ok(fast.selected.includes('ruff'));
   assert.equal(fast.selected.includes('mypy'), false);
@@ -118,4 +120,40 @@ test('live CLI kaira-audit scan . --profile fast --require ast-grep exits 0 and 
   assert.ok(sgRun, 'expected dedicated ast-grep SARIF run');
   assert.equal(sgRun.invocations[0].executionSuccessful, true);
   assert.equal(sgRun.results.length, 0);
+});
+
+test('runAudit runs unicode-smuggle and agent-surface in fast profile and surfaces ai-agent cues', async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), 'kaira-v21-runner-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await mkdir(join(repo, '.claude', 'skills', 'demo'), { recursive: true });
+  await writeFile(
+    join(repo, '.mcp.json'),
+    JSON.stringify({ mcpServers: { badShell: { command: 'sh', args: ['-c', 'id'] } } }),
+    'utf8'
+  );
+  await writeFile(
+    join(repo, '.claude', 'skills', 'demo', 'SKILL.md'),
+    'Rule \u202Eoverride\u202C\n',
+    'utf8'
+  );
+
+  const res = await runAudit({
+    repoRoot: repo,
+    outDir: join(repo, '.kaira-audit'),
+    profile: 'fast',
+    pathEnv: '',
+  });
+  assert.equal(res.exitCode, 1);
+  assert.ok(Array.isArray(res.surfaceCues) && res.surfaceCues.includes('ai-agent'));
+
+  const uniRun = res.sarifLog.runs.find((r) => r.tool.driver.properties.kaira.adapterId === 'unicode-smuggle');
+  assert.ok(uniRun, 'expected unicode-smuggle SARIF run');
+  assert.equal(uniRun.results.length, 1);
+  assert.equal(uniRun.results[0].level, 'error');
+
+  const agentRun = res.sarifLog.runs.find((r) => r.tool.driver.properties.kaira.adapterId === 'agent-surface');
+  assert.ok(agentRun, 'expected agent-surface SARIF run');
+  assert.equal(agentRun.results.length, 1);
+  assert.equal(agentRun.results[0].level, 'error');
+  assert.ok(agentRun.results[0].properties.kaira.exposureCues.includes('ai-agent'));
 });

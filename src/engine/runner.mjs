@@ -17,6 +17,7 @@ export {
   spawnHardenedGit,
   spawnStreamingCommand,
 };
+import { agentSurfaceAdapter } from './adapters/agent-surface.mjs';
 import { astGrepAdapter } from './adapters/ast-grep.mjs';
 import { clippyAdapter } from './adapters/clippy.mjs';
 import { floorGuardAdapter } from './adapters/floor-guard.mjs';
@@ -27,12 +28,14 @@ import { osvScannerAdapter } from './adapters/osv-scanner.mjs';
 import { ruffAdapter } from './adapters/ruff.mjs';
 import { runSecondOpinionAdapter } from './adapters/second-opinion.mjs';
 import { semgrepAdapter } from './adapters/semgrep.mjs';
+import { unicodeSmuggleAdapter } from './adapters/unicode-smuggle.mjs';
 import { writeAuditBundle } from './bundle.mjs';
 import { ConfigValidationError, loadRepoConfig } from './config.mjs';
 import { findBinaryOnPath } from './doctor.mjs';
 import { assignFingerprints } from './fingerprints.mjs';
 import { collectRepoFiles } from './fs/collect.mjs';
 import { isOversized } from './graph/parsers.mjs';
+import { CONFIG_JSON_LIMITS, readJsonFileSafeSync } from './json-safety.mjs';
 import {
   DEFAULT_BASELINE_FILE,
   applyBaselineAndWaivers,
@@ -61,6 +64,8 @@ const EXTERNAL_BY_ID = new Map(EXTERNAL_ADAPTERS.map((a) => [a.id, a]));
 const ALL_KNOWN_ADAPTER_IDS = new Set([
   'graph-ast',
   'secrets',
+  'unicode-smuggle',
+  'agent-surface',
   'floor-guard',
   'git-forensics',
   'second-opinion',
@@ -68,10 +73,10 @@ const ALL_KNOWN_ADAPTER_IDS = new Set([
 ]);
 
 const PROFILE_DEFAULTS = {
-  fast: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff'],
-  deep: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'mypy', 'clippy', 'osv-scanner', 'semgrep'],
-  forensics: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'git-forensics'],
-  llm: ['graph-ast', 'secrets', 'floor-guard', 'ast-grep', 'ruff', 'second-opinion'],
+  fast: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff'],
+  deep: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff', 'mypy', 'clippy', 'osv-scanner', 'semgrep'],
+  forensics: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff', 'git-forensics'],
+  llm: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff', 'second-opinion'],
 };
 
 export async function runExternalCommand(binary, args, options = {}) {
@@ -183,7 +188,7 @@ function collectEntrypoints(repoRoot, graphFiles) {
   const pkgPath = join(repoRoot, 'package.json');
   if (fs.existsSync(pkgPath)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      const pkg = readJsonFileSafeSync(pkgPath, { ...CONFIG_JSON_LIMITS, label: 'package.json' });
       const addPath = (p) => {
         if (typeof p === 'string' && p.trim()) {
           entrypoints.add(p.trim().replace(/^\.\//, '').replace(/\\/g, '/'));
@@ -276,6 +281,7 @@ export async function runAudit(options = {}) {
   let functionsByPath = new Map();
   let executionError = false;
   let partialHistory = false;
+  const surfaceCuesSet = new Set();
 
   // 1. Built-in graph-ast adapter
   if (selectedSet.has('graph-ast')) {
@@ -306,6 +312,39 @@ export async function runAudit(options = {}) {
       executionSuccessful: true,
       notifications: [],
       findings: secretFindings,
+    });
+  }
+
+  // 2b. Built-in unicode-smuggle detector
+  if (selectedSet.has('unicode-smuggle')) {
+    const uniRes = await unicodeSmuggleAdapter.run({
+      repoRoot,
+      excludePatterns,
+    });
+    rawRuns.push({
+      adapterId: 'unicode-smuggle',
+      toolName: 'kaira-audit/unicode-smuggle',
+      executionSuccessful: true,
+      notifications: uniRes.notifications || [],
+      findings: uniRes.findings || [],
+    });
+  }
+
+  // 2c. Built-in agent-surface detector
+  if (selectedSet.has('agent-surface')) {
+    const agentRes = await agentSurfaceAdapter.run({
+      repoRoot,
+      excludePatterns,
+    });
+    for (const cue of agentRes.surfaceCues || []) {
+      surfaceCuesSet.add(cue);
+    }
+    rawRuns.push({
+      adapterId: 'agent-surface',
+      toolName: 'kaira-audit/agent-surface',
+      executionSuccessful: true,
+      notifications: agentRes.notifications || [],
+      findings: agentRes.findings || [],
     });
   }
 
@@ -615,6 +654,7 @@ export async function runAudit(options = {}) {
     manifest: bundle.manifest,
     policy,
     baselineUpdated,
+    surfaceCues: Array.from(surfaceCuesSet),
     ...(llmMetaResult ? { llmMeta: llmMetaResult, llmDryRun: Boolean(options.llmDryRun) } : {}),
   };
 }

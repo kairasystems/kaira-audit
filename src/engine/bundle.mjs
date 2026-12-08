@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFileAtomic } from './fs/atomic.mjs';
+import { assertSafeIdentifier } from './json-safety.mjs';
 import { assertSecretSafePayload, scrubDeep } from './redaction.mjs';
 import { PRIORITY_MODEL, PRIORITY_TRANSPARENCY_LABEL } from './scoring.mjs';
 
@@ -32,6 +33,9 @@ function summarizeSarif(sarifLog) {
 }
 
 export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta = {} }) {
+  if (manifestMeta.repo) {
+    assertSafeIdentifier(String(manifestMeta.repo), 'manifestMeta.repo');
+  }
   const sanitizedGraph = {
     ...graph,
     files: (graph?.files || []).map((f) => ({ ...f, content: null })),
