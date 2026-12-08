@@ -35,7 +35,7 @@ export function formatHelp(command = null) {
     return [
       'Usage: kaira-audit scan [dir] [options]',
       '',
-      'Run a deterministic, secret-safe audit and emit an immutable 3-file Audit Bundle.',
+      'Run a deterministic, secret-safe audit and emit an immutable 4-file Audit Bundle.',
       '',
       'Options:',
       '  --profile <fast|deep|forensics|llm>  Execution profile (default: fast)',
@@ -43,6 +43,7 @@ export function formatHelp(command = null) {
       '  --baseline <path>                    Explicit baseline (.kaira-audit.baseline.json or SARIF)',
       '  --no-baseline                        Disable baseline comparison',
       '  --update-baseline                    Ratchet-down .kaira-audit.baseline.json',
+      '  --prior-ledger <path>                Carry forward SHA-256 coverage state from prior ledger',
       '  --waivers <path>                     Explicit waivers file path',
       '  --fail-on <error|warning|note|none>  Policy fail threshold (default: error)',
       '  --with <adapter>                     Enable optional adapter (repeatable)',
@@ -108,6 +109,7 @@ function parseScanArgs(rest) {
     baselinePath: null,
     noBaseline: false,
     updateBaseline: false,
+    priorLedger: null,
     waiversPath: null,
     failOn: null,
     withAdapters: [],
@@ -137,6 +139,7 @@ function parseScanArgs(rest) {
         '--profile',
         '--out',
         '--baseline',
+        '--prior-ledger',
         '--waivers',
         '--fail-on',
         '--with',
@@ -156,6 +159,7 @@ function parseScanArgs(rest) {
       if (tok === '--profile') opts.profile = val;
       else if (tok === '--out') opts.outDir = val;
       else if (tok === '--baseline') opts.baselinePath = val;
+      else if (tok === '--prior-ledger') opts.priorLedger = val;
       else if (tok === '--waivers') opts.waiversPath = val;
       else if (tok === '--fail-on') {
         if (!VALID_FAIL_ON_CLI.has(val.toLowerCase())) {
@@ -319,6 +323,12 @@ function formatScanSummary(result) {
     `  bundle:   ${result.bundle.outDir}`,
     `  findings: total=${s.total}, errors=${s.errors}, warnings=${s.warnings}, notes=${s.notes}, suppressed=${s.suppressed}`,
   ];
+  if (s.coverage) {
+    const c = s.coverage;
+    lines.push(
+      `  coverage: total=${c.total}, covered=${c.covered}, candidate=${c.candidate}, planned=${c.planned}, blocked=${c.blocked}, not_applicable=${c.not_applicable}`
+    );
+  }
   if (result.llmDryRun && result.llmMeta) {
     const m = result.llmMeta;
     lines.push(
@@ -366,6 +376,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         baselinePath: parsed.baselinePath || undefined,
         noBaseline: parsed.noBaseline,
         updateBaseline: parsed.updateBaseline,
+        priorLedgerPath: parsed.priorLedger ? resolve(parsed.priorLedger) : undefined,
         waiversPath: parsed.waiversPath || undefined,
         failOn: parsed.failOn || undefined,
         withAdapters: parsed.withAdapters,

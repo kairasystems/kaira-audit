@@ -1,0 +1,329 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { ATTACK_PACKS, selectApplicableAttackPacks } from './attack-packs/catalog.mjs';
+import { isTestFile } from './graph/parsers.mjs';
+import { isWindowsReservedDeviceName } from './json-safety.mjs';
+import { LEDGER_SCHEMA_VERSION, assertValidCoverageLedger } from './ledger-validator.mjs';
+
+const MAX_STARTING_PATHS = 25;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+
+const SUPPLY_FILE_RE = /(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.(?:toml|lock)|pyproject\.toml|requirements\.txt|go\.(?:mod|sum)|\.gitmodules)$/i;
+const WEB_FILE_RE = /(?:^|\/)(?:routes?|controllers?|api|endpoints?|handlers?|middleware|server)\/|(?:^|\/)server\.(?:m?js|cjs|ts|py)$/i;
+const CLIENT_FILE_RE = /(?:^|\/)index\.html$|\.(?:jsx|tsx|vue|svelte)$/i;
+const CLOUD_FILE_RE =
+  /(?:^|\/)(?:\.github\/workflows\/|\.forgejo\/workflows\/|Dockerfile|docker-compose[^/]*\.ya?ml|k8s\/|helm\/|vercel\.json|netlify\.toml|wrangler\.toml|fly\.toml)|\.tf$/i;
+const DATA_FILE_RE = /(?:^|\/)(?:db|data|models?|stores?|schemas?|migrations?|storage|secrets?|auth|config|ratchet|redaction)/i;
+const LOCAL_IPC_FILE_RE = /(?:^|\/)(?:cli|bin|viewer|ipc|electron|tauri)\/|process-utils/i;
+
+function normalizePosixPath(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+function isSafeRepoPath(p) {
+  if (!p || p.includes('\0') || p.includes('\\') || /^[A-Za-z]:/.test(p)) return false;
+  const parts = p.split('/');
+  if (parts.some((seg) => !seg || seg === '.' || seg === '..')) return false;
+  return !isWindowsReservedDeviceName(p);
+}
+
+/**
+ * Computes the SHA-256 hex digest of a file on disk.
+ */
+export async function hashFileSha256(absPath) {
+  const bytes = await fs.readFile(absPath);
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * Computes SHA-256 digests for a list of POSIX repo-relative paths that exist as regular files under repoRoot.
+ */
+export async function computeStartingPathHashes(repoRoot, paths = []) {
+  const root = resolve(repoRoot || process.cwd());
+  const uniqueSorted = Array.from(
+    new Set((paths || []).map(normalizePosixPath).filter(isSafeRepoPath))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const out = {};
+  for (const relPath of uniqueSorted) {
+    const absPath = resolve(root, relPath);
+    if (!absPath.startsWith(root)) continue;
+    try {
+      const st = await fs.stat(absPath);
+      if (!st.isFile()) continue;
+      out[relPath] = await hashFileSha256(absPath);
+    } catch (err) {
+      void err;
+    }
+  }
+  return out;
+}
+
+function selectPackStartingPaths(packId, { repoFilePaths, graphFiles, entrypoints, agentSurfaceFiles }) {
+  const allNonTest = Array.from(
+    new Set(
+      [...repoFilePaths, ...graphFiles]
+        .map(normalizePosixPath)
+        .filter((p) => isSafeRepoPath(p) && !isTestFile(p) && !/(^|\/)fixtures\//.test(p))
+    )
+  ).sort((a, b) => a.localeCompare(b));
+  const entryList = Array.from(entrypoints || [])
+    .map(normalizePosixPath)
+    .filter(isSafeRepoPath)
+    .sort((a, b) => a.localeCompare(b));
+  const agentList = (agentSurfaceFiles || [])
+    .map(normalizePosixPath)
+    .filter(isSafeRepoPath)
+    .sort((a, b) => a.localeCompare(b));
+
+  let candidates = [];
+  if (packId === 'WEB-PROTOCOL-AND-AUTH') {
+    candidates = [...allNonTest.filter((p) => WEB_FILE_RE.test(p)), ...entryList];
+  } else if (packId === 'CLIENT-SIDE') {
+    candidates = allNonTest.filter((p) => CLIENT_FILE_RE.test(p));
+  } else if (packId === 'SUPPLY-CHAIN-AND-RELEASE') {
+    candidates = [...allNonTest.filter((p) => SUPPLY_FILE_RE.test(p)), ...agentList];
+  } else if (packId === 'AI-AND-LLM') {
+    candidates = [
+      ...agentList,
+      ...allNonTest.filter((p) => /second-opinion|llm-cache|attack-packs/i.test(p)),
+    ];
+  } else if (packId === 'CLOUD-AND-DEPLOYMENT') {
+    candidates = allNonTest.filter((p) => CLOUD_FILE_RE.test(p));
+  } else if (packId === 'DATA-ISOLATION-AND-LIFECYCLE') {
+    candidates = allNonTest.filter((p) => DATA_FILE_RE.test(p));
+    if (candidates.length === 0) candidates = allNonTest.slice(0, 8);
+  } else if (packId === 'RESOURCE-EXHAUSTION-AND-AVAILABILITY') {
+    candidates = [
+      ...allNonTest.filter((p) => /parser|analyzer|json-safety|collect|server/i.test(p)),
+      ...entryList,
+    ];
+    if (candidates.length === 0) candidates = allNonTest.slice(0, 8);
+  } else if (packId === 'DESKTOP-MOBILE-AND-LOCAL-IPC') {
+    candidates = [...allNonTest.filter((p) => LOCAL_IPC_FILE_RE.test(p)), ...entryList];
+  }
+
+  return Array.from(new Set(candidates)).sort((a, b) => a.localeCompare(b)).slice(0, MAX_STARTING_PATHS);
+}
+
+function findingMatchesPack(finding, pack, startingPathSet) {
+  const ruleId = String(finding.ruleId || '');
+  const adapterId = String(finding.adapterId || '');
+  const path = normalizePosixPath(finding.path || '');
+
+  const ruleMatch = pack.staticRulePrefixes.some((prefix) => ruleId.startsWith(prefix));
+  if (ruleMatch) {
+    if (pack.id === 'SUPPLY-CHAIN-AND-RELEASE' && ruleId.startsWith('unicode-smuggle/')) {
+      return startingPathSet.size === 0 || startingPathSet.has(path) || SUPPLY_FILE_RE.test(path);
+    }
+    return true;
+  }
+
+  if (path && startingPathSet.has(path) && pack.staticAdapters.includes(adapterId)) {
+    return true;
+  }
+  return false;
+}
+
+function hashesMatchPrior(startingPaths, startingPathHashes, priorUnit) {
+  if (!priorUnit || !Array.isArray(priorUnit.startingPaths) || !priorUnit.startingPathHashes) {
+    return false;
+  }
+  const prevPaths = [...priorUnit.startingPaths].sort((a, b) => a.localeCompare(b));
+  if (prevPaths.length !== startingPaths.length) return false;
+  for (let i = 0; i < startingPaths.length; i += 1) {
+    const p = startingPaths[i];
+    if (prevPaths[i] !== p) return false;
+    if (priorUnit.startingPathHashes[p] !== startingPathHashes[p]) return false;
+  }
+  return true;
+}
+
+function applyCarryForward(unit, priorUnit) {
+  if (!priorUnit) {
+    return { ...unit, priorStatus: 'new' };
+  }
+
+  const sameSource = hashesMatchPrior(unit.startingPaths, unit.startingPathHashes, priorUnit);
+
+  if (priorUnit.status === 'candidate' || priorUnit.status === 'blocked' || priorUnit.status === 'planned') {
+    return { ...unit, priorStatus: 'prior_needs_validation' };
+  }
+
+  if (priorUnit.status === 'covered') {
+    const isConfirmed = priorUnit.evidenceKind === 'llm-verified';
+    if (sameSource) {
+      return {
+        ...unit,
+        priorStatus: isConfirmed ? 'prior_confirmed_same_source' : 'prior_covered_same_source',
+      };
+    }
+    const reopenedStatus = unit.findingFingerprints.length > 0 ? 'candidate' : 'planned';
+    const reopenedEvidence = reopenedStatus === 'candidate' ? 'static-rules' : 'none';
+    return {
+      ...unit,
+      status: reopenedStatus,
+      evidenceKind: reopenedEvidence,
+      priorStatus: isConfirmed ? 'prior_confirmed_changed_source' : 'prior_covered_changed_source',
+      note: 'Source hash changed since prior ledger; unit reopened for verification.',
+    };
+  }
+
+  return { ...unit, priorStatus: 'new' };
+}
+
+/**
+ * Builds and validates a deterministic coverage-ledger.json document for an Audit Run.
+ */
+export async function buildCoverageLedger(context = {}) {
+  const repoRoot = resolve(context.repoRoot || process.cwd());
+  const profile = context.profile || 'fast';
+  const generatedAt = context.generatedAt || new Date().toISOString();
+  const archetypes = Array.isArray(context.graph?.archetypes?.archetypes)
+    ? [...context.graph.archetypes.archetypes].sort((a, b) => a.localeCompare(b))
+    : Array.isArray(context.archetypes)
+      ? [...context.archetypes].sort((a, b) => a.localeCompare(b))
+      : [];
+  const surfaceCues = Array.from(new Set((context.surfaceCues || []).map(String))).sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const graphFiles = (context.graph?.files || []).map((f) => normalizePosixPath(f.path)).filter(Boolean);
+  const repoFilePaths = (context.repoFilePaths || graphFiles).map(normalizePosixPath).filter(Boolean);
+  const agentSurfaceFiles = (context.agentSurfaceFiles || []).map(normalizePosixPath).filter(Boolean);
+  const executedSet = new Set(context.executedAdapters || []);
+  const failedSet = new Set(context.failedAdapters || []);
+  const findings = Array.isArray(context.findings) ? context.findings : [];
+
+  const priorById = new Map();
+  if (context.priorLedger && Array.isArray(context.priorLedger.units)) {
+    for (const u of context.priorLedger.units) {
+      if (u && u.coverageId) priorById.set(u.coverageId, u);
+    }
+  }
+
+  const { applicable } = selectApplicableAttackPacks({
+    archetypes,
+    surfaceCues,
+    files: [...repoFilePaths, ...graphFiles],
+    agentSurfaceFiles,
+  });
+  const applicableSet = new Set(applicable.map((p) => p.id));
+
+  const units = [];
+  for (const pack of ATTACK_PACKS) {
+    const surface = pack.defaultSurface;
+    const trustBoundary = pack.defaultBoundary;
+    const coverageId = `${surface}::${trustBoundary}::${pack.id}`;
+    const isApplicable = applicableSet.has(pack.id);
+
+    if (!isApplicable) {
+      units.push({
+        coverageId,
+        surface,
+        trustBoundary,
+        attackClass: pack.id,
+        startingPaths: [],
+        startingPathHashes: {},
+        status: 'not_applicable',
+        evidenceKind: 'none',
+        priorStatus: 'new',
+        findingFingerprints: [],
+        note: `No matching repository archetype or file surface for ${pack.id}.`,
+      });
+      continue;
+    }
+
+    const candidatePaths = selectPackStartingPaths(pack.id, {
+      repoFilePaths,
+      graphFiles,
+      entrypoints: context.entrypoints,
+      agentSurfaceFiles,
+    });
+    const startingPathHashes = await computeStartingPathHashes(repoRoot, candidatePaths);
+    const startingPaths = Object.keys(startingPathHashes).sort((a, b) => a.localeCompare(b));
+    const startingPathSet = new Set(startingPaths);
+
+    const matchedFingerprints = Array.from(
+      new Set(
+        findings
+          .filter((f) => findingMatchesPack(f, pack, startingPathSet))
+          .map((f) => f.fingerprint || (f.partialFingerprints && f.partialFingerprints['kaira/v1']))
+          .filter((fp) => typeof fp === 'string' && SHA256_HEX_RE.test(fp))
+      )
+    ).sort((a, b) => a.localeCompare(b));
+
+    const hasExecutedStatic = pack.staticAdapters.some((id) => executedSet.has(id));
+    const hasFailedStatic = pack.staticAdapters.some((id) => failedSet.has(id));
+
+    let status = 'planned';
+    let evidenceKind = 'none';
+    let note = 'Awaiting deeper audit coverage.';
+
+    if (matchedFingerprints.length > 0) {
+      status = 'candidate';
+      evidenceKind = 'static-rules';
+      note = `${matchedFingerprints.length} static candidate finding(s) mapped to ${pack.id}.`;
+    } else if (hasFailedStatic && !hasExecutedStatic) {
+      status = 'blocked';
+      evidenceKind = 'none';
+      note = `Required static adapter(s) for ${pack.id} failed or were unavailable.`;
+    } else if (hasExecutedStatic) {
+      status = 'covered';
+      evidenceKind = 'static-rules';
+      note = `Deterministic static rules executed for ${pack.id} (${startingPaths.length} starting path(s)).`;
+    }
+
+    const baseUnit = {
+      coverageId,
+      surface,
+      trustBoundary,
+      attackClass: pack.id,
+      startingPaths,
+      startingPathHashes,
+      status,
+      evidenceKind,
+      priorStatus: 'new',
+      findingFingerprints: matchedFingerprints,
+      note,
+    };
+
+    units.push(applyCarryForward(baseUnit, priorById.get(coverageId)));
+  }
+
+  const summary = {
+    total: units.length,
+    planned: 0,
+    covered: 0,
+    candidate: 0,
+    blocked: 0,
+    not_applicable: 0,
+    out_of_scope: 0,
+  };
+  for (const unit of units) {
+    summary[unit.status] += 1;
+  }
+
+  const isPartial =
+    units.length === 0 ||
+    units.some(
+      (u) =>
+        u.status === 'planned' ||
+        u.status === 'blocked' ||
+        u.status === 'candidate' ||
+        u.evidenceKind === 'static-rules'
+    );
+
+  const ledger = {
+    schemaVersion: LEDGER_SCHEMA_VERSION,
+    completeness: isPartial ? 'partial' : 'complete',
+    generatedAt,
+    profile,
+    archetypes,
+    surfaceCues,
+    summary,
+    units,
+  };
+
+  return assertValidCoverageLedger(ledger, 'coverage-ledger.json');
+}

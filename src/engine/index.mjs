@@ -91,6 +91,29 @@ export {
 export { SARIF_SCHEMA, SARIF_VERSION, buildSarifLog } from './sarif.mjs';
 export { BUNDLE_SCHEMA_VERSION, writeAuditBundle } from './bundle.mjs';
 export {
+  ATTACK_PACK_IDS,
+  ATTACK_PACKS,
+  ATTACK_PACK_BY_ID,
+  selectApplicableAttackPacks,
+} from './attack-packs/catalog.mjs';
+export {
+  LEDGER_SCHEMA_VERSION,
+  COVERAGE_STATUSES,
+  EVIDENCE_KINDS,
+  PRIOR_STATUSES,
+  COMPLETENESS_VALUES,
+  LedgerValidationError,
+  validateCoverageLedger,
+  assertValidCoverageLedger,
+  parseAndValidateCoverageLedger,
+  readCoverageLedgerFile,
+} from './ledger-validator.mjs';
+export {
+  hashFileSha256,
+  computeStartingPathHashes,
+  buildCoverageLedger,
+} from './coverage-ledger.mjs';
+export {
   DEFAULT_BASELINE_FILE,
   DEFAULT_WAIVERS_FILE,
   BaselineConfigError,

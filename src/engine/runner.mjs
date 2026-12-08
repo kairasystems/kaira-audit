@@ -31,11 +31,13 @@ import { semgrepAdapter } from './adapters/semgrep.mjs';
 import { unicodeSmuggleAdapter } from './adapters/unicode-smuggle.mjs';
 import { writeAuditBundle } from './bundle.mjs';
 import { ConfigValidationError, loadRepoConfig } from './config.mjs';
+import { buildCoverageLedger } from './coverage-ledger.mjs';
 import { findBinaryOnPath } from './doctor.mjs';
 import { assignFingerprints } from './fingerprints.mjs';
 import { collectRepoFiles } from './fs/collect.mjs';
 import { isOversized } from './graph/parsers.mjs';
 import { CONFIG_JSON_LIMITS, readJsonFileSafeSync } from './json-safety.mjs';
+import { readCoverageLedgerFile } from './ledger-validator.mjs';
 import {
   DEFAULT_BASELINE_FILE,
   applyBaselineAndWaivers,
@@ -275,6 +277,12 @@ export async function runAudit(options = {}) {
     waiversPath: options.waiversPath,
   });
 
+  const priorLedger = options.priorLedgerPath
+    ? await readCoverageLedgerFile(resolve(repoRoot, options.priorLedgerPath), {
+        label: 'prior coverage-ledger.json',
+      })
+    : null;
+
   const rawRuns = [];
   let graph = { files: [], connections: [], cycles: [], stats: { files: 0 } };
   let blastByFile = {};
@@ -282,6 +290,7 @@ export async function runAudit(options = {}) {
   let executionError = false;
   let partialHistory = false;
   const surfaceCuesSet = new Set();
+  let agentSurfaceFiles = [];
 
   // 1. Built-in graph-ast adapter
   if (selectedSet.has('graph-ast')) {
@@ -339,6 +348,7 @@ export async function runAudit(options = {}) {
     for (const cue of agentRes.surfaceCues || []) {
       surfaceCuesSet.add(cue);
     }
+    agentSurfaceFiles = agentRes.discoveredFiles || [];
     rawRuns.push({
       adapterId: 'agent-surface',
       toolName: 'kaira-audit/agent-surface',
@@ -614,9 +624,32 @@ export async function runAudit(options = {}) {
   const allExpiredWaivers = processedRuns.flatMap((r) => r.expiredWaivers || []);
   const sarifLog = buildSarifLog({ runs: processedRuns, toolVersion });
 
+  const executedAdapters = [];
+  const failedAdapters = [];
+  for (const run of processedRuns) {
+    if (run.executionSuccessful === false) failedAdapters.push(run.adapterId);
+    else executedAdapters.push(run.adapterId);
+  }
+
+  const coverageLedger = await buildCoverageLedger({
+    repoRoot,
+    profile,
+    graph,
+    entrypoints,
+    agentSurfaceFiles,
+    repoFilePaths,
+    archetypes: graph?.archetypes?.archetypes || archetypes || [],
+    surfaceCues: Array.from(surfaceCuesSet),
+    findings: allFindings,
+    executedAdapters,
+    failedAdapters,
+    priorLedger,
+  });
+
   const bundle = await writeAuditBundle(outDir, {
     sarifLog,
     graph,
+    coverageLedger,
     manifestMeta: {
       toolVersion,
       repo: basename(repoRoot),
@@ -651,6 +684,7 @@ export async function runAudit(options = {}) {
     exitCode: finalExitCode,
     bundle,
     sarifLog,
+    coverageLedger,
     manifest: bundle.manifest,
     policy,
     baselineUpdated,

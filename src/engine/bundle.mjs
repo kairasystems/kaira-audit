@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFileAtomic } from './fs/atomic.mjs';
 import { assertSafeIdentifier } from './json-safety.mjs';
+import { assertValidCoverageLedger } from './ledger-validator.mjs';
 import { assertSecretSafePayload, scrubDeep } from './redaction.mjs';
 import { PRIORITY_MODEL, PRIORITY_TRANSPARENCY_LABEL } from './scoring.mjs';
 
@@ -32,7 +33,7 @@ function summarizeSarif(sarifLog) {
   return { total, errors, warnings, notes, suppressed };
 }
 
-export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta = {} }) {
+export async function writeAuditBundle(outDir, { sarifLog, graph, coverageLedger = null, manifestMeta = {} }) {
   if (manifestMeta.repo) {
     assertSafeIdentifier(String(manifestMeta.repo), 'manifestMeta.repo');
   }
@@ -41,12 +42,29 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
     files: (graph?.files || []).map((f) => ({ ...f, content: null })),
   };
 
-  // Fail-closed pre-write leak guard BEFORE creating directory or touching disk
+  // Fail-closed pre-write leak & schema guard BEFORE creating directory or touching disk
   assertSecretSafePayload(sarifLog, 'findings.sarif.json');
   assertSecretSafePayload(sanitizedGraph, 'graph.json');
+  if (coverageLedger !== null && coverageLedger !== undefined) {
+    assertValidCoverageLedger(coverageLedger, 'coverage-ledger.json');
+  }
 
   const sarifText = JSON.stringify(sarifLog, null, 2) + '\n';
   const graphText = JSON.stringify(sanitizedGraph, null, 2) + '\n';
+  const ledgerText =
+    coverageLedger !== null && coverageLedger !== undefined
+      ? JSON.stringify(coverageLedger, null, 2) + '\n'
+      : null;
+
+  const artifacts = {
+    sarif: { path: 'findings.sarif.json', sha256: sha256(sarifText) },
+    graph: { path: 'graph.json', sha256: sha256(graphText) },
+  };
+  const summary = summarizeSarif(sarifLog);
+  if (ledgerText !== null) {
+    artifacts.coverageLedger = { path: 'coverage-ledger.json', sha256: sha256(ledgerText) };
+    summary.coverage = { ...coverageLedger.summary };
+  }
 
   const manifest = {
     schemaVersion: BUNDLE_SCHEMA_VERSION,
@@ -58,11 +76,8 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
     partialHistory: Boolean(manifestMeta.partialHistory),
     priorityModel: PRIORITY_MODEL,
     priorityLabel: PRIORITY_TRANSPARENCY_LABEL,
-    artifacts: {
-      sarif: { path: 'findings.sarif.json', sha256: sha256(sarifText) },
-      graph: { path: 'graph.json', sha256: sha256(graphText) },
-    },
-    summary: summarizeSarif(sarifLog),
+    artifacts,
+    summary,
   };
 
   const safeManifest = scrubDeep(manifest);
@@ -72,9 +87,13 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
   const sarifPath = join(outDir, 'findings.sarif.json');
   const graphPath = join(outDir, 'graph.json');
   const manifestPath = join(outDir, 'manifest.json');
+  const ledgerPath = join(outDir, 'coverage-ledger.json');
 
   await writeFileAtomic(sarifPath, sarifText);
   await writeFileAtomic(graphPath, graphText);
+  if (ledgerText !== null) {
+    await writeFileAtomic(ledgerPath, ledgerText);
+  }
   await writeFileAtomic(manifestPath, manifestText);
 
   return {
@@ -83,6 +102,7 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, manifestMeta =
       manifest: manifestPath,
       sarif: sarifPath,
       graph: graphPath,
+      ...(ledgerText !== null ? { coverageLedger: ledgerPath } : {}),
     },
     manifest: safeManifest,
   };

@@ -832,12 +832,48 @@ body{height:100dvh;min-height:100dvh}
         .kaira-unmapped-banner{padding:6px 10px;border-radius:8px;background:rgba(245,158,11,.16);border:1px solid rgba(245,158,11,.45);color:#fcd34d;font-size:11px;font-weight:600}
         .kaira-blast-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;border-radius:8px;background:var(--bg2);border:1px solid rgba(139,92,246,.45);color:var(--t1);font-size:10px;min-inline-size:0;overflow-wrap:anywhere}
         .kaira-snippet{margin:8px 0;padding:8px 10px;border-radius:6px;background:var(--bg0);border:1px solid var(--border);font-family:'JetBrains Mono',monospace;font-size:11px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+        .kaira-coverage-rail{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;display:flex;flex-direction:column;gap:8px;padding:8px}
+        .kaira-coverage-banner{padding:8px 10px;border-radius:8px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.42);color:#fcd34d;font-size:10px;line-height:1.45}
+        .kaira-coverage-banner strong{display:block;font-size:10px;letter-spacing:.04em;margin-bottom:2px}
+        .kaira-coverage-legacy{padding:12px;border-radius:8px;background:var(--bg2);border:1px solid var(--border2);color:var(--t2);font-size:11px;line-height:1.5}
+        .kaira-coverage-bar{display:flex;height:8px;border-radius:999px;overflow:hidden;background:var(--bg3);gap:1px}
+        .kaira-coverage-bar-seg{height:100%;min-width:2px;transition:width .2s ease}
+        .kaira-coverage-pills{display:flex;flex-wrap:wrap;gap:4px}
+        .kaira-coverage-pill{padding:3px 7px;border-radius:999px;border:1px solid var(--border);background:var(--bg0);color:var(--t2);font-family:inherit;font-size:9px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+        .kaira-coverage-pill.active{border-color:var(--acc);color:var(--acc);background:var(--accbg);font-weight:600}
+        .kaira-coverage-table-wrap{overflow:auto;max-inline-size:100%;border:1px solid var(--border);border-radius:8px;background:var(--bg0);container-type:inline-size}
+        .kaira-coverage-table-wrap:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+        .kaira-coverage-table{width:100%;border-collapse:separate;border-spacing:0;font-size:10px;text-align:left}
+        .kaira-coverage-table thead th{position:sticky;inset-block-start:0;z-index:1;background:var(--bg2);color:var(--t3);font-size:9px;text-transform:uppercase;letter-spacing:.04em;padding:6px 8px;border-bottom:1px solid var(--border)}
+        .kaira-coverage-table tbody th,.kaira-coverage-table tbody td{padding:6px 8px;border-bottom:1px solid var(--border2);vertical-align:top;overflow-wrap:anywhere}
+        .kaira-coverage-row{cursor:pointer}
+        .kaira-coverage-row:hover{background:var(--hover)}
+        .kaira-coverage-row.active{background:var(--accbg)}
+        .kaira-coverage-unit-btn{background:none;border:none;padding:0;margin:0;color:var(--t0);font-family:inherit;font-size:10px;font-weight:600;text-align:left;cursor:pointer;width:100%}
+        .kaira-coverage-unit-btn:focus-visible,.kaira-coverage-pill:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+        .kaira-status-badge{display:inline-block;padding:1px 6px;border-radius:999px;font-size:9px;font-weight:600;text-transform:uppercase}
+        .kaira-status-covered{background:rgba(34,197,94,.18);color:#4ade80}
+        .kaira-status-candidate{background:rgba(245,158,11,.2);color:#fbbf24}
+        .kaira-status-planned{background:rgba(56,189,248,.16);color:#38bdf8}
+        .kaira-status-blocked{background:rgba(239,68,68,.2);color:#f87171}
+        .kaira-status-not_applicable,.kaira-status-out_of_scope{background:var(--bg3);color:var(--t3)}
+        @container (width < 340px){
+          .kaira-coverage-table,.kaira-coverage-table thead,.kaira-coverage-table tbody,.kaira-coverage-table tr,.kaira-coverage-table th,.kaira-coverage-table td{display:block;width:100%}
+          .kaira-coverage-table thead{display:none}
+          .kaira-coverage-table tr{border-bottom:1px solid var(--border);padding:6px 8px}
+          .kaira-coverage-table tbody th,.kaira-coverage-table tbody td{border-bottom:none;padding:2px 0}
+          .kaira-coverage-table tbody td[data-label]::before{content:attr(data-label) ': ';color:var(--t3);font-size:9px}
+        }
         .light .kaira-bundle-badge,[data-theme="light"] .kaira-bundle-badge{background:rgba(5,150,105,.12);color:#047857;border-color:rgba(5,150,105,.35)}
         .light .kaira-arch-chip,[data-theme="light"] .kaira-arch-chip{background:rgba(109,40,217,.12);color:#5b21b6;border-color:rgba(109,40,217,.30)}
-        .light .kaira-unmapped-banner,[data-theme="light"] .kaira-unmapped-banner{background:rgba(180,83,9,.12);color:#92400e;border-color:rgba(180,83,9,.35)}
+        .light .kaira-unmapped-banner,[data-theme="light"] .kaira-unmapped-banner,.light .kaira-coverage-banner,[data-theme="light"] .kaira-coverage-banner{background:rgba(180,83,9,.12);color:#92400e;border-color:rgba(180,83,9,.35)}
         .light .kaira-secret-shield,[data-theme="light"] .kaira-secret-shield{background:rgba(185,28,28,.12);color:#991b1b;border-color:rgba(185,28,28,.35)}
+        .light .kaira-status-covered,[data-theme="light"] .kaira-status-covered{color:#15803d}
+        .light .kaira-status-candidate,[data-theme="light"] .kaira-status-candidate{color:#b45309}
+        .light .kaira-status-planned,[data-theme="light"] .kaira-status-planned{color:#0369a1}
+        .light .kaira-status-blocked,[data-theme="light"] .kaira-status-blocked{color:#b91c1c}
         .top-btn:focus-visible,.kaira-finding-card:focus-visible,.kaira-ratchet-btn:focus-visible,.tool-btn:focus-visible,.viz-select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-        @media (prefers-reduced-motion: reduce){.kaira-blast-path,.kaira-finding-card{transition:none!important;animation:none!important}}
+        @media (prefers-reduced-motion: reduce){.kaira-blast-path,.kaira-finding-card,.kaira-coverage-bar-seg{transition:none!important;animation:none!important}}
     </style>
 </head>
 <body>
@@ -10984,7 +11020,73 @@ function analysisDataFromBundle(bundlePayload){
         stats:stats,
         health:graph.health||{score:100,grade:'A'},
         archetypes:graph.archetypes||{archetypes:[]},
-        kairaBundle:{manifest:manifest,findings:norm.findings,notifications:norm.notifications}
+        kairaBundle:{
+            manifest:manifest,
+            findings:norm.findings,
+            notifications:norm.notifications,
+            coverageLedger:bundlePayload&&bundlePayload.coverageLedger?bundlePayload.coverageLedger:null
+        }
+    };
+}
+
+function summarizeCoverageLedger(ledger){
+    if(!ledger||typeof ledger!=='object'||!Array.isArray(ledger.units))return null;
+    var counts={planned:0,covered:0,candidate:0,blocked:0,not_applicable:0,out_of_scope:0};
+    ledger.units.forEach(function(u){
+        if(u&&Object.prototype.hasOwnProperty.call(counts,u.status)){
+            counts[u.status]+=1;
+        }
+    });
+    var total=ledger.units.length;
+    var pct=function(n){return total>0?Math.round((n/total)*100):0;};
+    return{
+        total:total,
+        completeness:ledger.completeness||'partial',
+        profile:ledger.profile||'fast',
+        counts:counts,
+        percentages:{
+            covered:pct(counts.covered),
+            candidate:pct(counts.candidate),
+            planned:pct(counts.planned),
+            blocked:pct(counts.blocked),
+            not_applicable:pct(counts.not_applicable),
+            out_of_scope:pct(counts.out_of_scope)
+        }
+    };
+}
+
+function filterCoverageUnits(units,filters){
+    var f=filters||{};
+    var q=String(f.query||'').trim().toLowerCase();
+    return (Array.isArray(units)?units:[]).filter(function(u){
+        if(!u)return false;
+        if(f.status&&f.status!=='all'&&u.status!==f.status)return false;
+        if(f.attackClass&&f.attackClass!=='all'&&u.attackClass!==f.attackClass)return false;
+        if(f.priorStatus&&f.priorStatus!=='all'&&u.priorStatus!==f.priorStatus)return false;
+        if(q){
+            var paths=Array.isArray(u.startingPaths)?u.startingPaths.join(' '):'';
+            var hay=(u.coverageId+' '+u.surface+' '+u.trustBoundary+' '+u.attackClass+' '+paths+' '+(u.note||'')).toLowerCase();
+            if(hay.indexOf(q)<0)return false;
+        }
+        return true;
+    });
+}
+
+function resolveCoverageHighlightPaths(unit,graphFiles){
+    var starting=unit&&Array.isArray(unit.startingPaths)?unit.startingPaths:[];
+    var fileSet=new Set((Array.isArray(graphFiles)?graphFiles:[]).map(function(f){return f&&f.path?String(f.path).replace(/\\/g,'/'):'';}).filter(Boolean));
+    var matchedPaths=[];
+    var unmappedPaths=[];
+    starting.forEach(function(p){
+        var norm=String(p||'').replace(/\\/g,'/');
+        if(!norm)return;
+        if(fileSet.has(norm))matchedPaths.push(norm);
+        else unmappedPaths.push(norm);
+    });
+    return{
+        matchedPaths:matchedPaths,
+        unmappedPaths:unmappedPaths,
+        primaryPath:matchedPaths.length?matchedPaths[0]:null
     };
 }
 
@@ -12929,6 +13031,11 @@ function App(){
     var _leftRail=useState('overview'),leftTab=_leftRail[0],setLeftTab=_leftRail[1];
     var _kb=useState(null),kairaBundle=_kb[0],setKairaBundle=_kb[1];
     var _selF=useState(null),selectedFindingId=_selF[0],setSelectedFindingId=_selF[1];
+    var _selCov=useState(null),selectedCoverageId=_selCov[0],setSelectedCoverageId=_selCov[1];
+    var _covHi=useState([]),coverageHighlightPaths=_covHi[0],setCoverageHighlightPaths=_covHi[1];
+    var _covSt=useState('all'),coverageStatusFilter=_covSt[0],setCoverageStatusFilter=_covSt[1];
+    var _covPk=useState('all'),coveragePackFilter=_covPk[0],setCoveragePackFilter=_covPk[1];
+    var _covQ=useState(''),coverageQuery=_covQ[0],setCoverageQuery=_covQ[1];
     var _trRat=useState('all'),triageRatchet=_trRat[0],setTriageRatchet=_trRat[1];
     var _trQ=useState(''),triageQuery=_trQ[0],setTriageQuery=_trQ[1];
     var _trTier=useState('all'),triageTier=_trTier[0],setTriageTier=_trTier[1];
@@ -12959,6 +13066,7 @@ function App(){
     var blastTiersRef=useRef(null);
     var isolateSubgraphRef=useRef(false);
     var showTestEdgesRef=useRef(false);
+    var coverageHighlightPathsRef=useRef([]);
     var _ab=useState(false),showGraphConfig=_ab[0],setShowGraphConfig=_ab[1];
     var _ac=useState(260),sidebarWidth=_ac[0],setSidebarWidth=_ac[1];
     var _ad=useState(360),rightPanelWidth=_ad[0],setRightPanelWidth=_ad[1];
@@ -13347,6 +13455,8 @@ function App(){
 
     var selectTriageFinding=useCallback(function(item){
         if(!item)return;
+        setSelectedCoverageId(null);
+        setCoverageHighlightPaths([]);
         setSelectedFindingId(item.id);
         if(item.blastRadius&&item.blastRadius.graphMapped===false){
             setSelected(null);
@@ -13362,6 +13472,21 @@ function App(){
             if(isMobile)setMobilePanel('details');
         }
     },[isMobile]);
+
+    var selectCoverageUnit=useCallback(function(unit){
+        if(!unit)return;
+        setSelectedFindingId(null);
+        setSelectedCoverageId(unit.coverageId);
+        var resolved=resolveCoverageHighlightPaths(unit,data?data.files:[]);
+        setCoverageHighlightPaths(resolved.matchedPaths);
+        if(resolved.primaryPath&&typeof selectFileRef.current==='function'){
+            selectFileRef.current(resolved.primaryPath,{keepQueue:true});
+        }else{
+            setSelected(null);
+            setBlastRadius(null);
+            if(isMobile)setMobilePanel('details');
+        }
+    },[data,isMobile]);
 
     useEffect(function(){
         if(localSourceKind!=='bundle'||!kairaBundle)return;
@@ -13517,6 +13642,11 @@ function App(){
         setLocalSourceKind('bundle');
         setLeftTab('triage');
         setSelectedFindingId(null);
+        setSelectedCoverageId(null);
+        setCoverageHighlightPaths([]);
+        setCoverageStatusFilter('all');
+        setCoveragePackFilter('all');
+        setCoverageQuery('');
         setNodeFilterPath(null);
         setSelected(null);
         setBlastRadius(null);
@@ -14628,13 +14758,17 @@ function App(){
     blastTiersRef.current=blastTiers;
     isolateSubgraphRef.current=isolateSubgraph;
     showTestEdgesRef.current=showTestEdges;
+    coverageHighlightPathsRef.current=coverageHighlightPaths;
 
     function updateGraphHighlight(path,blast){
         if(!nodesRef.current||!linksRef.current)return;
         var tiers=computeBlastTiers(path,blast,data?data.connections:[],data?data.files:[]);
         var iso=!!(isolateSubgraphRef.current&&path);
         var showTests=!!showTestEdgesRef.current;
+        var covSet=new Set(Array.isArray(coverageHighlightPathsRef.current)?coverageHighlightPathsRef.current:[]);
+        var hasFocus=Boolean(path||covSet.size);
         var focused=new Set();
+        covSet.forEach(function(p){focused.add(p);});
         if(path){
             focused.add(path);
             tiers.directProd.forEach(function(p){focused.add(p);});
@@ -14647,17 +14781,18 @@ function App(){
             var isH1=tiers.directProd.has(n.id);
             var isH2=tiers.transitiveProd.has(n.id);
             var isTest=showTests&&tiers.testDeps.has(n.id);
-            var inFocus=!path||isSrc||isH1||isH2||isTest;
+            var isCov=covSet.has(n.id);
+            var inFocus=!hasFocus||isSrc||isH1||isH2||isTest||isCov;
             sel.attr('display',iso&&!inFocus?'none':null);
             sel.select('.nc,.nb').transition().duration(180)
                 .attr('opacity',inFocus?1:0.16)
                 .attr('fill',function(){
-                    var fill=isSrc?'var(--red)':isH1?'var(--purple)':isH2?'var(--cyan)':isTest?'var(--orange)':getNodeColor(n);
+                    var fill=isSrc?'var(--red)':isH1?'var(--purple)':isH2?'var(--cyan)':isTest?'var(--orange)':isCov?'var(--acc)':getNodeColor(n);
                     return d3.select(this).classed('nb')?graphColorBlockFill(fill):fill;
                 });
             sel.select('.node-ring')
-                .attr('opacity',isSrc||isH1||isH2||isTest?1:0)
-                .attr('stroke',isSrc?'var(--red)':isH1?'var(--purple)':isH2?'var(--cyan)':'var(--orange)')
+                .attr('opacity',isSrc||isH1||isH2||isTest||isCov?1:0)
+                .attr('stroke',isSrc?'var(--red)':isH1?'var(--purple)':isH2?'var(--cyan)':isTest?'var(--orange)':'var(--acc)')
                 .attr('stroke-dasharray',isH2||isTest?'4 3':null);
             sel.select('.node-pill').attr('opacity',inFocus?1:0.18);
         });
@@ -14668,12 +14803,12 @@ function App(){
             var isH1Edge=path&&(src===path&&tiers.directProd.has(tgt));
             var isH2Edge=path&&(tiers.directProd.has(src)||tiers.transitiveProd.has(src))&&tiers.transitiveProd.has(tgt);
             var isTestEdge=path&&showTests&&(tiers.testDeps.has(tgt)&&(src===path||tiers.directProd.has(src)||tiers.transitiveProd.has(src)));
-            var inFocus=!path||(focused.has(src)&&focused.has(tgt));
+            var inFocus=!hasFocus||(focused.has(src)&&focused.has(tgt));
             el.attr('display',iso&&!inFocus?'none':null)
               .classed('blast-edge-h2',!!isH2Edge)
               .attr('stroke-dasharray',isH2Edge?'5 4':isTestEdge?'3 3':null)
               .transition().duration(180)
-              .attr('stroke-opacity',isH1Edge?0.92:isH2Edge?0.82:isTestEdge?0.75:(path?0.05:0.28))
+              .attr('stroke-opacity',isH1Edge?0.92:isH2Edge?0.82:isTestEdge?0.75:(hasFocus?0.05:0.28))
               .attr('stroke-width',isH1Edge?2.2:isH2Edge?1.8:graphLinkStrokeWidth(l.count,lineThicknessRef.current))
               .attr('stroke',function(){if(isH1Edge)return'var(--purple)';if(isH2Edge)return'var(--cyan)';if(isTestEdge)return'var(--orange)';if(src===path||tgt===path)return'var(--acc)';return theme==='light'?'#94a3b8':'#475569';});
         });
@@ -14694,7 +14829,7 @@ function App(){
         if(graphConfig.vizType==='graph'){
             updateGraphHighlight(selected?selected.path:null,blastRadius);
         }
-    },[selected,blastRadius,isolateSubgraph,showTestEdges,theme,colorMode,graphConfig.vizType]);
+    },[selected,blastRadius,isolateSubgraph,showTestEdges,coverageHighlightPaths,theme,colorMode,graphConfig.vizType]);
 
     function getNodeColor(d){
         if(colorMode==='folder')return colorMap[d.folder]||COLORS[0];
@@ -18107,7 +18242,7 @@ function App(){
             React.createElement('div',{className:'sidebar'+(isMobile&&mobilePanel==='explorer'?' mobile-visible':''),style:{width:isMobile?'100vw':sidebarWidth}},
                 isMobile&&React.createElement('div',{className:'mobile-panel-header'},
                     React.createElement('div',{className:'mobile-panel-meta'},
-                        React.createElement('div',{className:'mobile-panel-title'},leftTab==='overview'?'Overview':leftTab==='files'?'Files':'Recents'),
+                        React.createElement('div',{className:'mobile-panel-title'},leftTab==='triage'?'Triage':leftTab==='coverage'?'Coverage':leftTab==='overview'?'Overview':leftTab==='files'?(localSourceKind==='bundle'?'Bundle & Files':'Files'):'Recents'),
                         React.createElement('div',{className:'mobile-panel-subtitle'},leftTab==='recents'?(recentAnalyses.length?recentAnalyses.length+' cached analyses':'No cached analyses'):data?(folderFilter?'Filtered by '+folderFilter:data.files.length+' files ready to browse'):'Analyze a repo or open a folder')
                     ),
                     React.createElement('button',{className:'mobile-panel-close',type:'button','aria-label':'Close explorer panel',onClick:function(){setMobilePanel(null);}},
@@ -18122,10 +18257,15 @@ function App(){
                     document.addEventListener('mousemove',onMove);document.addEventListener('mouseup',onUp);
                 }}),
                 React.createElement('div',{className:'sidebar-tabs',role:'tablist','aria-label':'Left rail'},
-                    localSourceKind==='bundle'&&React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='triage',className:'sidebar-tab'+(leftTab==='triage'?' active':''),onClick:function(){setLeftTab('triage');}},'Triage'),
-                    React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='overview',className:'sidebar-tab'+(leftTab==='overview'?' active':''),onClick:function(){setLeftTab('overview');}},'Overview'),
-                    React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='files',className:'sidebar-tab'+(leftTab==='files'?' active':''),onClick:function(){setLeftTab('files');}},'Files'),
-                    React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='recents',className:'sidebar-tab'+(leftTab==='recents'?' active':''),onClick:function(){setLeftTab('recents');}},'Recents')
+                    localSourceKind==='bundle'?React.createElement(React.Fragment,null,
+                        React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='triage',className:'sidebar-tab'+(leftTab==='triage'?' active':''),onClick:function(){setLeftTab('triage');}},'Triage'),
+                        React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='coverage',className:'sidebar-tab'+(leftTab==='coverage'?' active':''),onClick:function(){setLeftTab('coverage');}},'Coverage'),
+                        React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='files',className:'sidebar-tab'+(leftTab==='files'?' active':''),onClick:function(){setLeftTab('files');}},'Bundle & Files')
+                    ):React.createElement(React.Fragment,null,
+                        React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='overview',className:'sidebar-tab'+(leftTab==='overview'?' active':''),onClick:function(){setLeftTab('overview');}},'Overview'),
+                        React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='files',className:'sidebar-tab'+(leftTab==='files'?' active':''),onClick:function(){setLeftTab('files');}},'Files'),
+                        React.createElement('button',{type:'button',role:'tab','aria-selected':leftTab==='recents',className:'sidebar-tab'+(leftTab==='recents'?' active':''),onClick:function(){setLeftTab('recents');}},'Recents')
+                    )
                 ),
                 React.createElement('div',{className:'sidebar-pane'},
                     leftTab==='triage'&&localSourceKind==='bundle'&&kairaBundle&&React.createElement('div',{className:'kaira-triage-rail'},
@@ -18161,6 +18301,91 @@ function App(){
                             );
                         })
                     ),
+                    leftTab==='coverage'&&localSourceKind==='bundle'&&kairaBundle&&(function(){
+                        var ledger=kairaBundle.coverageLedger;
+                        if(!ledger){
+                            return React.createElement('div',{className:'kaira-coverage-rail'},
+                                React.createElement('div',{className:'kaira-coverage-legacy'},
+                                    React.createElement('strong',{style:{display:'block',color:'var(--t0)',marginBottom:4}},'Legacy v1 bundle — no coverage-ledger.json present'),
+                                    'This Audit Bundle was generated without a v2 coverage ledger. Triage findings and graph files remain fully inspectable.'
+                                )
+                            );
+                        }
+                        var covSummary=summarizeCoverageLedger(ledger);
+                        var covUnits=filterCoverageUnits(ledger.units,{status:coverageStatusFilter,attackClass:coveragePackFilter,query:coverageQuery});
+                        var activeCov=ledger.units.find(function(u){return u.coverageId===selectedCoverageId;})||null;
+                        var activeResolved=activeCov?resolveCoverageHighlightPaths(activeCov,data?data.files:[]):null;
+                        var packOptions=['all'].concat(Array.from(new Set(ledger.units.map(function(u){return u.attackClass;}))));
+                        var barSegs=[
+                            {key:'covered',color:'var(--green)',val:covSummary.counts.covered},
+                            {key:'candidate',color:'var(--orange)',val:covSummary.counts.candidate},
+                            {key:'planned',color:'var(--blue)',val:covSummary.counts.planned},
+                            {key:'blocked',color:'var(--red)',val:covSummary.counts.blocked},
+                            {key:'not_applicable',color:'var(--t3)',val:covSummary.counts.not_applicable+covSummary.counts.out_of_scope}
+                        ];
+                        return React.createElement('div',{className:'kaira-coverage-rail'},
+                            React.createElement('div',{className:'kaira-coverage-banner'},
+                                React.createElement('strong',null,covSummary.completeness==='partial'?'PARTIAL COVERAGE ('+covSummary.profile+')':'COMPLETE COVERAGE'),
+                                'Deterministic static rules cover syntax & surface cues only; unexamined or runtime paths remain open.'
+                            ),
+                            React.createElement('div',{className:'kaira-coverage-bar',title:'Covered '+covSummary.counts.covered+' / Candidate '+covSummary.counts.candidate+' / Planned '+covSummary.counts.planned+' / Blocked '+covSummary.counts.blocked},
+                                barSegs.filter(function(s){return s.val>0;}).map(function(s){
+                                    return React.createElement('div',{key:s.key,className:'kaira-coverage-bar-seg',style:{width:((s.val/Math.max(1,covSummary.total))*100)+'%',background:s.color}});
+                                })
+                            ),
+                            React.createElement('div',{className:'kaira-coverage-pills'},
+                                ['all','covered','candidate','planned','blocked','not_applicable'].map(function(st){
+                                    var count=st==='all'?covSummary.total:covSummary.counts[st];
+                                    return React.createElement('button',{key:st,type:'button',className:'kaira-coverage-pill'+(coverageStatusFilter===st?' active':''),onClick:function(){setCoverageStatusFilter(st);}},st+': '+count);
+                                })
+                            ),
+                            React.createElement('search',null,
+                                React.createElement('input',{type:'search',className:'repo-input',style:{width:'100%'},'aria-label':'Filter coverage units',placeholder:'Filter surface, pack, path...',value:coverageQuery,onChange:function(e){setCoverageQuery(e.target.value);}})
+                            ),
+                            React.createElement('select',{className:'repo-input',style:{width:'100%'},'aria-label':'Filter by attack pack',value:coveragePackFilter,onChange:function(e){setCoveragePackFilter(e.target.value);}},
+                                packOptions.map(function(p){return React.createElement('option',{key:p,value:p},p==='all'?'All Attack Packs':p);})
+                            ),
+                            activeCov&&React.createElement('div',{style:{padding:'6px 8px',background:'var(--bg2)',border:'1px solid var(--border2)',borderRadius:6,fontSize:10}},
+                                React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:6}},
+                                    React.createElement('strong',null,activeCov.attackClass),
+                                    React.createElement('button',{type:'button',className:'top-btn',style:{padding:'1px 6px'},onClick:function(){setSelectedCoverageId(null);setCoverageHighlightPaths([]);}},'Clear')
+                                ),
+                                activeCov.note&&React.createElement('div',{style:{color:'var(--t2)',marginTop:4}},activeCov.note),
+                                activeResolved&&activeResolved.unmappedPaths.length>0&&React.createElement('div',{style:{color:'var(--t3)',marginTop:4}},'Non-graph starting paths: '+activeResolved.unmappedPaths.slice(0,3).join(', ')+(activeResolved.unmappedPaths.length>3?' +'+(activeResolved.unmappedPaths.length-3)+' more':''))
+                            ),
+                            React.createElement('div',{tabIndex:0,role:'region','aria-label':'Coverage ledger matrix',className:'kaira-coverage-table-wrap'},
+                                React.createElement('table',{className:'kaira-coverage-table'},
+                                    React.createElement('thead',null,
+                                        React.createElement('tr',null,
+                                            React.createElement('th',{scope:'col'},'Surface × Pack'),
+                                            React.createElement('th',{scope:'col'},'Status'),
+                                            React.createElement('th',{scope:'col'},'Prior')
+                                        )
+                                    ),
+                                    React.createElement('tbody',null,
+                                        covUnits.map(function(u){
+                                            var isAct=selectedCoverageId===u.coverageId;
+                                            return React.createElement('tr',{key:u.coverageId,className:'kaira-coverage-row'+(isAct?' active':'')},
+                                                React.createElement('th',{scope:'row'},
+                                                    React.createElement('button',{type:'button',className:'kaira-coverage-unit-btn',onClick:function(){selectCoverageUnit(u);}},
+                                                        u.surface,
+                                                        React.createElement('div',{style:{fontSize:9,color:'var(--t3)',fontWeight:400}},u.attackClass+' · '+u.startingPaths.length+' path(s)')
+                                                    )
+                                                ),
+                                                React.createElement('td',{'data-label':'Status'},
+                                                    React.createElement('span',{className:'kaira-status-badge kaira-status-'+u.status},u.status)
+                                                ),
+                                                React.createElement('td',{'data-label':'Prior'},
+                                                    u.priorStatus,
+                                                    u.findingFingerprints.length>0&&React.createElement('div',{style:{fontSize:9,color:'var(--orange)'}},u.findingFingerprints.length+' hit(s)')
+                                                )
+                                            );
+                                        })
+                                    )
+                                )
+                            )
+                        );
+                    })(),
                     leftTab==='overview'&&renderOverviewPane(),
                     leftTab==='files'&&renderFilesPane(),
                     leftTab==='recents'&&renderRecentsList()

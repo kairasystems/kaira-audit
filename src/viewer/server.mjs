@@ -7,8 +7,10 @@ import {
   ARTIFACT_JSON_LIMITS,
   CONFIG_JSON_LIMITS,
   escapeDiagnosticText,
+  isWindowsReservedDeviceName,
   readJsonFileSafe,
 } from '../engine/json-safety.mjs';
+import { assertValidCoverageLedger } from '../engine/ledger-validator.mjs';
 import { assertSecretSafePayload } from '../engine/redaction.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -127,10 +129,51 @@ export async function loadBundleFromDir(bundleDir) {
   assertSecretSafePayload(sarif, 'findings.sarif.json');
   assertSecretSafePayload(sanitizedGraph, 'graph.json');
 
+  const declaredLedger = manifest?.artifacts?.coverageLedger;
+  if (declaredLedger !== undefined && declaredLedger !== null) {
+    const ledgerRel = typeof declaredLedger === 'string' ? declaredLedger : declaredLedger.path;
+    if (
+      typeof ledgerRel !== 'string' ||
+      ledgerRel !== 'coverage-ledger.json' ||
+      isWindowsReservedDeviceName(ledgerRel)
+    ) {
+      throw new ViewerBundleError(`Invalid declared coverageLedger artifact path in ${root}`);
+    }
+  }
+
+  const ledgerPath = join(root, 'coverage-ledger.json');
+  let ledgerExists = false;
+  try {
+    await fs.access(ledgerPath);
+    ledgerExists = true;
+  } catch (err) {
+    void err;
+  }
+
+  if (declaredLedger && !ledgerExists) {
+    throw new ViewerBundleError(
+      `Bundle manifest declares coverageLedger, but coverage-ledger.json is missing in ${root}`
+    );
+  }
+
+  let coverageLedger = null;
+  if (ledgerExists) {
+    try {
+      coverageLedger = await readJsonFileSafe(ledgerPath, {
+        ...ARTIFACT_JSON_LIMITS,
+        label: 'coverage-ledger.json',
+      });
+    } catch (err) {
+      throw new ViewerBundleError(`Could not load coverage-ledger.json from ${root}: ${err.message}`);
+    }
+    assertValidCoverageLedger(coverageLedger, 'coverage-ledger.json');
+  }
+
   return {
     manifest,
     sarif,
     graph: sanitizedGraph,
+    coverageLedger,
   };
 }
 
