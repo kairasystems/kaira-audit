@@ -1959,3 +1959,58 @@ test('two-axis fixes: Hunter cache hit leaves maxCalls=1 budget for Verifier and
     fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 });
+
+test('round-3 spec fix: Hunter and Verifier packets scrub raw PII while keeping placeholder emails', () => {
+  const repoDir = makeTempDir('kaira-llm-pii-');
+  try {
+    const email = ['alice.person', 'private-domain.org'].join('@');
+    const placeholder = ['dev', 'example.com'].join('@');
+    const iban = ['DE89', '3704', '0044', '0532', '0130', '00'].join('');
+    const ssn = ['123', '45', '6789'].join('-');
+    const card = ['4532', '0151', '1283', '0366'].join('');
+
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'user.mjs'),
+      [
+        `export const contact = "${email}";`,
+        `export const fallback = "${placeholder}";`,
+        `export const iban = "${iban}";`,
+        `export const tax = "${ssn}";`,
+        `export const card = "${card}";`,
+      ].join('\n'),
+      'utf8'
+    );
+
+    const hunterPkt = assembleScrubbedContextPacket({
+      repoRoot: repoDir,
+      files: [{ path: 'src/user.mjs', blastScore: 40 }],
+      preset: 'codex',
+    });
+    for (const rawPii of [email, iban, ssn, card]) {
+      assert.equal(hunterPkt.text.includes(rawPii), false, `Hunter packet leaked PII: ${rawPii}`);
+    }
+    assert.equal(hunterPkt.text.includes('[REDACTED:pii/personal-email]'), true);
+    assert.equal(hunterPkt.text.includes(placeholder), true);
+
+    const verifierPkt = buildVerifierPacket({
+      repoRoot: repoDir,
+      candidates: [
+        {
+          candidateId: 'cand-1',
+          ruleId: 'llm/logic-bug',
+          file: 'src/user.mjs',
+          line: 1,
+          message: `Check ${email} handling`,
+        },
+      ],
+      verifierPreset: 'codex',
+    });
+    for (const rawPii of [email, iban, ssn, card]) {
+      assert.equal(verifierPkt.text.includes(rawPii), false, `Verifier packet leaked PII: ${rawPii}`);
+    }
+    assert.equal(verifierPkt.text.includes(placeholder), true);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});

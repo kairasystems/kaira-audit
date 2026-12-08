@@ -10,7 +10,7 @@ const SEQUENTIAL_PERF_TEST = 'large-repo-performance.test.mjs';
 
 /**
  * Run all active test suites, executing the wall-clock performance test
- * sequentially afterward so parallel CPU load does not skew its timing guard.
+ * sequentially first on idle CPU before parallel suites run.
  */
 function runNodeTestFiles(files) {
   if (files.length === 0) return 0;
@@ -31,12 +31,12 @@ const parallelFiles = allTestFiles
   .map((name) => join('tests', name));
 const hasPerfTest = allTestFiles.includes(SEQUENTIAL_PERF_TEST);
 
-const parallelStatus = runNodeTestFiles(parallelFiles);
-if (parallelStatus !== 0) {
-  process.exit(parallelStatus);
-}
-
 if (hasPerfTest) {
   const perfStatus = runNodeTestFiles([join('tests', SEQUENTIAL_PERF_TEST)]);
-  process.exit(perfStatus);
+  if (perfStatus !== 0) {
+    process.exit(perfStatus);
+  }
 }
+
+const parallelStatus = runNodeTestFiles(parallelFiles);
+process.exit(parallelStatus);

@@ -102,7 +102,8 @@ export const gitleaksAdapter = {
         ? true
         : !commitSha ||
           Boolean(context?.headBlobOids instanceof Set && blobOid && context.headBlobOids.has(blobOid)) ||
-          Boolean(context?.headCommitSha && commitSha === context.headCommitSha);
+          Boolean(context?.headCommitSha && commitSha === context.headCommitSha) ||
+          Boolean(!blobOid && context?.headFilePaths instanceof Set && context.headFilePaths.has(repoPath));
 
       return redactFinding({
         adapterId: 'gitleaks',

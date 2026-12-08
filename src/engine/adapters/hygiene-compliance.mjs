@@ -141,12 +141,32 @@ export function isValidLuhn(candidate) {
 function isValidSpdxExpression(licenseField) {
   if (typeof licenseField !== 'string' || !licenseField.trim()) return false;
   const trimmed = licenseField.trim();
-  if (/^SEE LICENSE IN \S+$/i.test(trimmed)) return true;
-  if (trimmed === 'UNLICENSED') return true;
-  const stripped = trimmed.replace(/[()]/g, ' ');
-  const parts = stripped.split(/\s+(?:OR|AND)\s+/i).map((s) => s.trim()).filter(Boolean);
+  if (/^SEE LICENSE IN \S+$/i.test(trimmed) || trimmed === 'UNLICENSED') return true;
+  const parts = extractSpdxTokens(trimmed);
   if (parts.length === 0) return false;
-  return parts.every((token) => VALID_SPDX_TOKENS.has(token.replace(/\+$/, '')));
+  return parts.every((token) => VALID_SPDX_TOKENS.has(token));
+}
+
+/**
+ * Scrubs raw PII values (personal email, IBAN, SSN, Luhn payment card) while preserving placeholder addresses.
+ */
+export function scrubPiiString(text) {
+  if (typeof text !== 'string' || !text) return '';
+  let out = text;
+  out = out.replace(EMAIL_RE, (full, localPart, domain) =>
+    isIgnoredEmail(localPart, domain) ? full : '[REDACTED:pii/personal-email]'
+  );
+  out = out.replace(IBAN_RE, (full, candidate) =>
+    isValidIban(candidate) ? '[REDACTED:pii/iban]' : full
+  );
+  out = out.replace(SSN_RE, '[REDACTED:pii/ssn]');
+  out = out.replace(CARD_RE, (full) => {
+    const digits = full.replace(/[\s-]+/g, '');
+    return /^(?:4\d{12}(?:\d{3})?|5[1-5]\d{14}|3[47]\d{13}|6(?:011|5\d{2})\d{12})$/.test(digits) && isValidLuhn(digits)
+      ? '[REDACTED:pii/payment-card]'
+      : full;
+  });
+  return out;
 }
 
 function scanPiiInFile(repoPath, content) {

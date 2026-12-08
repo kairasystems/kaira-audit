@@ -94,6 +94,32 @@ test('gitleaksAdapter builds zero-shell dir/git args, strips raw secrets in RAM,
   });
   assert.equal(normalizedHeadBlob[1].in_head, true, 'live HEAD blob OID must set in_head: true even with introducing Commit SHA');
 
+  const noBlobOidPayload = JSON.stringify([
+    {
+      RuleID: 'generic-api-key',
+      Description: 'Generic API Key',
+      File: 'src/live.js',
+      StartLine: 2,
+      Secret: 'super-secret-value-123456',
+      Commit: 'oldercommit1234',
+    },
+    {
+      RuleID: 'generic-api-key',
+      Description: 'Generic API Key',
+      File: 'src/deleted.js',
+      StartLine: 2,
+      Secret: 'super-secret-value-123456',
+      Commit: 'oldercommit1234',
+    },
+  ]);
+  const normalizedHeadPath = gitleaksAdapter.normalize(noBlobOidPayload, '', {
+    repoRoot: '/repo',
+    profile: 'forensics',
+    headFilePaths: new Set(['src/live.js']),
+  });
+  assert.equal(normalizedHeadPath[0].in_head, true);
+  assert.equal(normalizedHeadPath[1].in_head, false);
+
   const dedupedForensics = deduplicateGitleaksFindings(normalizedForensics, {
     profile: 'forensics',
     gitForensicsFindings: [{ blob_oid: 'blob1234567890', commit_sha: 'deadbeef1234567890', path: 'src/other.js', line: 9 }],

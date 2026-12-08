@@ -6,6 +6,7 @@ import {
   HARDENED_GIT_ENV,
   HARDENED_GIT_PREFIX,
   buildScrubbedEnv,
+  runHardenedGit,
   spawnHardenedGit,
   spawnStreamingCommand,
 } from './process-utils.mjs';
@@ -424,8 +425,8 @@ export async function runAudit(options = {}) {
     rawRuns.push({
       adapterId: 'floor-guard',
       toolName: 'kaira-audit/floor-guard',
-      executionSuccessful: !fgRequiredFail,
-      skipped: Boolean(fgRes.skipped),
+      executionSuccessful: !fgRes.failed,
+      skipped: Boolean(fgRes.skipped || (fgRes.failed && !fgRequiredFail)),
       notifications: fgRes.notifications || [],
       findings: fgRes.findings || [],
     });
@@ -433,6 +434,8 @@ export async function runAudit(options = {}) {
 
   // 3b. Built-in git-forensics adapter
   let headBlobOids = null;
+  let headCommitSha = null;
+  let headFilePaths = null;
   if (selectedSet.has('git-forensics')) {
     const gfAdapterCfg = (repoConfig.adapters && repoConfig.adapters['git-forensics']) || {};
     const forensicsOpts = {
@@ -453,11 +456,35 @@ export async function runAudit(options = {}) {
     rawRuns.push({
       adapterId: 'git-forensics',
       toolName: 'kaira-audit/git-forensics',
-      executionSuccessful: !gfRequiredFail,
-      skipped: Boolean(gfRes.skippedNonGit),
+      executionSuccessful: !gfRes.failed && !gfRequiredFail,
+      skipped: Boolean(gfRes.skippedNonGit || (gfRes.failed && !gfRequiredFail)),
       notifications: gfRes.notifications || [],
       findings: gfRes.findings || [],
     });
+  }
+
+  if (profile === 'forensics' && selectedSet.has('gitleaks')) {
+    const headRevRes = await runHardenedGit(['rev-parse', '--verify', 'HEAD'], repoRoot, 5000);
+    if (headRevRes && headRevRes.exitCode === 0) {
+      const rev = (headRevRes.stdout || '').trim();
+      if (rev) headCommitSha = rev;
+    }
+    const lsTreeRes = await runHardenedGit(['ls-tree', '-r', '-z', 'HEAD'], repoRoot, 10000);
+    if (lsTreeRes && lsTreeRes.exitCode === 0 && lsTreeRes.stdout) {
+      const paths = new Set();
+      const oids = headBlobOids instanceof Set ? new Set(headBlobOids) : new Set();
+      for (const entry of lsTreeRes.stdout.split('\0')) {
+        if (!entry) continue;
+        const tabIdx = entry.indexOf('\t');
+        if (tabIdx <= 0) continue;
+        const parts = entry.slice(0, tabIdx).split(' ');
+        if (parts[1] === 'blob' && parts[2]) oids.add(parts[2]);
+        const rel = entry.slice(tabIdx + 1).replace(/\\/g, '/');
+        if (rel) paths.add(rel);
+      }
+      headFilePaths = paths;
+      headBlobOids = oids;
+    }
   }
 
   // 4. External static/SAST/dependency adapters
@@ -469,6 +496,8 @@ export async function runAudit(options = {}) {
     profile,
     maxCommits: options.maxCommits ?? repoConfig.forensics?.maxCommits,
     headBlobOids,
+    headCommitSha,
+    headFilePaths,
   };
 
   for (const adapter of EXTERNAL_ADAPTERS) {

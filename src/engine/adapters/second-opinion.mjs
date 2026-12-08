@@ -11,6 +11,7 @@ import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
 import { CONFIG_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
 import { buildScrubbedEnv, findBinaryOnPath, runHardenedGit } from '../process-utils.mjs';
+import { scrubPiiString } from './hygiene-compliance.mjs';
 import { isBinaryBuffer } from './shared.mjs';
 import {
   assertSecretSafePayload,
@@ -209,6 +210,10 @@ function resolveRealRepoRoot(repoRoot) {
   return realRepoRoot;
 }
 
+function scrubPacketText(text) {
+  return scrubPiiString(scrubString(text));
+}
+
 function readSafeRepoTextFile(repoRoot, realRepoRoot, relPath) {
   const absPath = path.join(repoRoot, relPath);
   let lst;
@@ -235,7 +240,7 @@ function readSafeRepoTextFile(repoRoot, realRepoRoot, relPath) {
     return null;
   }
   if (isBinaryBuffer(rawBuf)) return null;
-  return scrubString(rawBuf.toString('utf8'));
+  return scrubPacketText(rawBuf.toString('utf8'));
 }
 
 async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
@@ -294,7 +299,7 @@ function parseDiffHunksByFile(rawDiffText) {
       if (inHunk) hunkLines.push(ln);
     }
     if (hunkLines.length === 0) continue;
-    const scrubbed = scrubString(hunkLines.join('\n'));
+    const scrubbed = scrubPacketText(hunkLines.join('\n'));
     byFile.set(relPath, { text: scrubbed });
   }
   return byFile;
@@ -391,9 +396,9 @@ export function assembleScrubbedContextPacket({
     attackPacks: checklist.packIds,
     summary: graphSummary ? scrubDeep(graphSummary) : null,
   };
-  let headerText = `# Structural Summary\n${JSON.stringify(headerObj)}\n`;
+  let headerText = scrubPiiString(`# Structural Summary\n${JSON.stringify(headerObj)}\n`);
   if (checklist.packIds.length > 0 && checklist.promptSection) {
-    headerText += `${scrubString(checklist.promptSection)}\n`;
+    headerText += `${scrubPacketText(checklist.promptSection)}\n`;
   }
   headerText += '\n';
   if (Buffer.byteLength(headerText, 'utf8') > MAX_HEADER_BYTES) {
@@ -711,7 +716,7 @@ export function buildVerifierPacket({
     ...(c.suggestedFix ? { suggestedFix: c.suggestedFix } : {}),
   }));
 
-  const claimsBlock = `# Candidate Claims\n${JSON.stringify(scrubDeep(claimsPayload))}\n\n`;
+  const claimsBlock = scrubPiiString(`# Candidate Claims\n${JSON.stringify(scrubDeep(claimsPayload))}\n\n`);
   const chunks = [claimsBlock];
   let usedBytes = Buffer.byteLength(claimsBlock, 'utf8');
 

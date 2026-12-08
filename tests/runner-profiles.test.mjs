@@ -197,3 +197,27 @@ test('non-git skipped floor-guard and git-forensics do not enter executedAdapter
   assert.ok(dataUnit);
   assert.equal(dataUnit.status, 'planned');
 });
+
+test('optional floor-guard with unresolved --base does not enter executedAdapters or mark pack covered', async (t) => {
+  const repo = await mkdtemp(join(tmpdir(), 'kaira-fg-badbase-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await execFileAsync('git', ['init'], { cwd: repo });
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+  await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repo });
+  await writeFile(join(repo, 'index.js'), 'export const x = 1;\n', 'utf8');
+  await execFileAsync('git', ['add', 'index.js'], { cwd: repo });
+  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repo });
+
+  const res = await runAudit({
+    repoRoot: repo,
+    outDir: join(repo, '.kaira-audit'),
+    profile: 'fast',
+    baseRef: 'nonexistent-ref-xyz',
+    skipAdapters: ['graph-ast', 'unicode-smuggle', 'agent-surface', 'secrets', 'ast-grep', 'ruff'],
+    pathEnv: '',
+  });
+  assert.equal(res.exitCode, 0);
+  const supplyUnit = res.coverageLedger.units.find((u) => u.attackClass === 'SUPPLY-CHAIN-AND-RELEASE');
+  assert.ok(supplyUnit);
+  assert.equal(supplyUnit.status, 'blocked');
+});

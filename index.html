@@ -1878,6 +1878,7 @@ const Parser={
         var SELF_SCAN_FILE='index.html';
         var ANALYZER_START_MARK='// ===== CODEFLOW_'+'ANALYZER_START =====';
         var ANALYZER_END_MARK='// ===== CODEFLOW_'+'ANALYZER_END =====';
+        var SECRET_ASSIGN_RE=/(?:password|passwd|pwd|secret|api_key|apikey|token|auth)\s*[=:]\s*['"][^'"]{4,}['"]/i;
         files.forEach(function(f){
             var scanContent=getSecurityScanContent(f);
             if(!scanContent)return;
@@ -1890,12 +1891,15 @@ const Parser={
                         +scanContent.slice(blockEnd);
                 }
             }
-            var lines=scanContent.split('\n');
-            lines.forEach(function(line,idx){
-                if(!isSecretScanExemptPath(f.path)&&line.match(/(?:password|passwd|pwd|secret|api_key|apikey|token|auth)\s*[=:]\s*['"][^'"]{4,}['"]/i)&&!line.includes('process.env')&&!line.includes('config.')){
-                    issues.push({severity:'high',title:'Hardcoded Secret',file:f.name,path:f.path,line:idx+1,desc:'Credentials should never be hardcoded. Use environment variables or a secrets manager.',code:line.trim().substring(0,80)});
-                }
-            });
+            var lines=null;
+            if(!isSecretScanExemptPath(f.path)&&SECRET_ASSIGN_RE.test(scanContent)){
+                lines=scanContent.split('\n');
+                lines.forEach(function(line,idx){
+                    if(SECRET_ASSIGN_RE.test(line)&&!line.includes('process.env')&&!line.includes('config.')){
+                        issues.push({severity:'high',title:'Hardcoded Secret',file:f.name,path:f.path,line:idx+1,desc:'Credentials should never be hardcoded. Use environment variables or a secrets manager.',code:line.trim().substring(0,80)});
+                    }
+                });
+            }
             var hasSqlConcat=scanContent.match(/query\s*\(\s*['"`][^'"`]*\s*\+/)||scanContent.match(/execute\s*\(\s*['"`][^'"`]*\$\{/);
             var dbCallRegex=/\b(?:query|execute|raw)\s*\(([^)]*)\)/gi;
             var hasSqlTemplateInjection=false;
@@ -1925,6 +1929,7 @@ const Parser={
                 issues.push({severity:'high',title:'XSS Vulnerability',file:f.name,path:f.path,desc:'Direct HTML injection can lead to XSS attacks. Sanitize user input.',code:''});
             }
             if(scanContent.includes('eval(')){
+                if(!lines)lines=scanContent.split('\n');
                 var evalLine=lines.findIndex(function(l){return l.includes('eval(');});
                 issues.push({severity:'medium',title:'Dynamic Code Execution',file:f.name,path:f.path,line:evalLine+1,desc:'eval() executes arbitrary code. Avoid if possible or validate input strictly.',code:evalLine>=0?lines[evalLine].trim().substring(0,80):''});
             }
