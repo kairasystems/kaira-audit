@@ -49,7 +49,7 @@ export function renderMarkdownReport({ sarifLog, manifest, coverageLedger = null
 
   const repoName = escapeDiagnosticText(manifest?.repo || 'repository');
   const profile = escapeDiagnosticText(manifest?.profile || 'fast');
-  const toolVersion = escapeDiagnosticText(manifest?.toolVersion || '0.1.0');
+  const toolVersion = escapeDiagnosticText(manifest?.toolVersion || '1.0.0');
   const generatedAt = escapeDiagnosticText(manifest?.generatedAt || '');
   const summary = manifest?.summary || { total: 0, errors: 0, warnings: 0, notes: 0, suppressed: 0 };
   const coverage = coverageLedger?.summary || summary.coverage || null;

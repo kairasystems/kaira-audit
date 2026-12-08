@@ -292,7 +292,7 @@ function readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPa
 export async function runAudit(options = {}) {
   const repoRoot = resolve(options.repoRoot || process.cwd());
   const outDir = resolve(options.outDir || join(repoRoot, '.kaira-audit'));
-  const toolVersion = options.toolVersion || '0.1.0';
+  const toolVersion = options.toolVersion || '1.0.0';
   const formats = normalizeScanFormats(options.formats);
 
   const repoConfig = await loadRepoConfig(repoRoot, { configPath: options.configPath });
