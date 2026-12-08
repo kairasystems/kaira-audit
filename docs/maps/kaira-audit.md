@@ -1,7 +1,7 @@
 # Horizon Map: Kaira Audit (Graph-Backed SARIF Audit Workbench)
 
 ## Destination
-A deterministic, secret-safe `kaira-audit` local CLI that orchestrates pluggable static, Git-forensics, and optional LLM scanners into baseline-ratcheted SARIF v2.1.0 + blast-radius-weighted graph bundles, inspected through a read-only localhost CodeFlow graph UI.
+A deterministic, secret-safe `kaira-audit` local CLI that orchestrates pluggable static, Git-forensics, and optional LLM scanners into baseline-ratcheted SARIF v2.1.0 + blast-radius-weighted graph bundles, inspected through a read-only localhost Kaira Audit graph UI.
 
 ## Notes
 - **Provenance & License:** Clean fork of `braedonsaunders/codeflow` (MIT). Preserve upstream MIT copyright notice alongside Kaira Systems' copyright. `origin` tracks private `kairasystems/kaira-audit` (`main`); `upstream` remote push is `DISABLED`.

@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="Kaira Audit — Graph-Backed SARIF Security and Architecture Workbench">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090a0d"/>
+      <stop offset="55%" stop-color="#0e1117"/>
+      <stop offset="100%" stop-color="#090d12"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00ff9d"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="18%" cy="55%" r="42%">
+      <stop offset="0%" stop-color="#00ff9d" stop-opacity="0.16"/>
+      <stop offset="60%" stop-color="#22d3ee" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0a0a0c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="84%" cy="42%" r="40%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.14"/>
+      <stop offset="60%" stop-color="#22d3ee" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#0a0a0c" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="420" rx="16" fill="url(#bg)"/>
+  <rect width="1280" height="420" rx="16" fill="url(#grid)"/>
+  <rect width="1280" height="420" rx="16" fill="url(#glowLeft)"/>
+  <rect width="1280" height="420" rx="16" fill="url(#glowRight)"/>
+  <rect x="1" y="1" width="1278" height="418" rx="15" fill="none" stroke="#2d2d35" stroke-width="1.5"/>
+
+  <!-- Left Blast-Radius Graph Motif -->
+  <g stroke-linecap="round" opacity="0.72">
+    <path d="M 110 250 C 170 210, 210 175, 255 145" fill="none" stroke="#00ff9d" stroke-width="2" stroke-opacity="0.6"/>
+    <path d="M 110 250 C 160 270, 215 290, 275 305" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-opacity="0.5"/>
+    <path d="M 110 250 C 145 190, 150 130, 178 90" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-opacity="0.45"/>
+    <path d="M 255 145 C 295 165, 315 205, 330 245" fill="none" stroke="#22d3ee" stroke-width="1.4" stroke-dasharray="5 5" stroke-opacity="0.45"/>
+    <path d="M 178 90 C 215 102, 238 122, 255 145" fill="none" stroke="#a78bfa" stroke-width="1.2" stroke-opacity="0.35"/>
+    <path d="M 275 305 C 310 290, 325 270, 330 245" fill="none" stroke="#00ff9d" stroke-width="1.2" stroke-opacity="0.35"/>
+    <circle cx="110" cy="250" r="14" fill="#ff5f5f" fill-opacity="0.18" stroke="#ff5f5f" stroke-width="2.2"/>
+    <circle cx="110" cy="250" r="5" fill="#ff5f5f"/>
+    <circle cx="255" cy="145" r="9" fill="#0f0f12" stroke="#00ff9d" stroke-width="2"/>
+    <circle cx="275" cy="305" r="8" fill="#0f0f12" stroke="#22d3ee" stroke-width="2"/>
+    <circle cx="178" cy="90" r="7" fill="#0f0f12" stroke="#a78bfa" stroke-width="1.8"/>
+    <circle cx="330" cy="245" r="6" fill="#0f0f12" stroke="#22d3ee" stroke-width="1.6"/>
+  </g>
+
+  <!-- Right Topology Motif -->
+  <g stroke-linecap="round" opacity="0.65">
+    <path d="M 960 175 C 1020 140, 1075 115, 1145 105" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-opacity="0.5"/>
+    <path d="M 960 175 C 1030 195, 1085 235, 1165 260" fill="none" stroke="#00ff9d" stroke-width="2" stroke-opacity="0.55"/>
+    <path d="M 960 175 C 1005 245, 1030 295, 1075 335" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="5 5" stroke-opacity="0.45"/>
+    <path d="M 1145 105 C 1175 150, 1180 205, 1165 260" fill="none" stroke="#22d3ee" stroke-width="1.2" stroke-opacity="0.35"/>
+    <circle cx="960" cy="175" r="10" fill="#0f0f12" stroke="#00ff9d" stroke-width="2.2"/>
+    <circle cx="1145" cy="105" r="7" fill="#0f0f12" stroke="#22d3ee" stroke-width="1.8"/>
+    <circle cx="1165" cy="260" r="11" fill="#00ff9d" fill-opacity="0.14" stroke="#00ff9d" stroke-width="2"/>
+    <circle cx="1165" cy="260" r="4" fill="#00ff9d"/>
+    <circle cx="1075" cy="335" r="7" fill="#0f0f12" stroke="#a78bfa" stroke-width="1.8"/>
+  </g>
+
+  <!-- Center Brand Emblem -->
+  <g transform="translate(604, 62)">
+    <rect width="72" height="72" rx="16" fill="url(#accent)"/>
+    <path d="M39 14 19 40h14l-2 18 20-26H37l2-18z" fill="#0a0a0c"/>
+  </g>
+
+  <!-- Center Typography -->
+  <text x="640" y="204" text-anchor="middle" font-family="'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="60" font-weight="700" letter-spacing="6" fill="url(#accent)">KAIRA AUDIT</text>
+  <text x="640" y="248" text-anchor="middle" font-family="'Segoe UI', Inter, system-ui, -apple-system, sans-serif" font-size="19" font-weight="500" letter-spacing="2.4" fill="#c8c8cd">GRAPH-BACKED SARIF SECURITY &amp; ARCHITECTURE WORKBENCH</text>
+
+  <!-- Capability Pills -->
+  <g font-family="'JetBrains Mono', ui-monospace, Consolas, monospace" font-size="12" font-weight="600" text-anchor="middle">
+    <rect x="278" y="294" width="144" height="32" rx="16" fill="#161619" stroke="#2d2d35"/>
+    <text x="350" y="314" fill="#00ff9d">SARIF v2.1.0</text>
+
+    <rect x="438" y="294" width="182" height="32" rx="16" fill="#161619" stroke="#2d2d35"/>
+    <text x="529" y="314" fill="#22d3ee">ZERO SECRET BYTES</text>
+
+    <rect x="636" y="294" width="182" height="32" rx="16" fill="#161619" stroke="#2d2d35"/>
+    <text x="727" y="314" fill="#a78bfa">ZERO RUNTIME DEPS</text>
+
+    <rect x="834" y="294" width="168" height="32" rx="16" fill="#161619" stroke="#2d2d35"/>
+    <text x="918" y="314" fill="#f0f0f2">NODE &gt;=18 ESM</text>
+  </g>
+
+  <text x="640" y="376" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, Consolas, monospace" font-size="12" letter-spacing="1.8" fill="#6e6e7a">KAIRA SYSTEMS · DETERMINISTIC CLI + READ-ONLY LOCALHOST VIEWER</text>
+</svg>

@@ -1,6 +1,6 @@
 # Third-party browser dependencies
 
-CodeFlow vendors these pinned browser assets so local analysis can start without network access.
+Kaira Audit vendors these pinned browser assets so local analysis can start without network access.
 The exact source URL and SHA-256 digest for every distributed asset are recorded in `manifest.json`.
 
 | Package | Version | License | License text |

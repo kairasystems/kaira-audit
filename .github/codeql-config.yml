@@ -1,4 +1,4 @@
-name: CodeFlow CodeQL configuration
+name: Kaira Audit CodeQL configuration
 
 paths-ignore:
   - vendor/**
