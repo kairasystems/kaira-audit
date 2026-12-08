@@ -5,9 +5,12 @@ vendor/**
 tests/fixtures/**
 
 # Intentional fork-pruned legacy CodeFlow tests (CONSTRAINTS.md E1-E6, ADR 0001 / ADR 0008)
+tests/architecture-diagram.test.mjs
 tests/card-analyzer-security.test.mjs
 tests/cli-codeflow.test.mjs
 tests/codeflow-repo-smoke.mjs
+tests/headless-analyze.test.mjs
 tests/parse-url.test.mjs
 tests/remove-debug-statement.test.mjs
+tests/snapshot-from-analysis.test.mjs
 tests/verify-brain-vault.mjs
