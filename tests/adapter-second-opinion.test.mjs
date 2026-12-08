@@ -2077,6 +2077,9 @@ test('round-4 spec fix: Hunter and Verifier pass explicit --effort (Verifier dee
       verifierPreset: 'claude',
     });
     assert.ok(pktTiny.bytes <= 12 * 1024, `expected <= 12 KiB, got ${pktTiny.bytes}`);
+    const claimsJsonLine = pktTiny.text.split('\n')[1];
+    const parsedClaims = JSON.parse(claimsJsonLine);
+    assert.ok(Array.isArray(parsedClaims) && parsedClaims.length === 1);
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(cacheDir, { recursive: true, force: true });

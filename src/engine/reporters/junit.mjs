@@ -108,6 +108,20 @@ export function renderJunitReport({ sarifLog, manifest, policy = null } = {}) {
     );
   }
 
+  const expiredWaivers = Array.isArray(policy?.expiredWaivers) ? policy.expiredWaivers : [];
+  if (expiredWaivers.length > 0) {
+    const waiverCases = expiredWaivers.map((w) => {
+      const fp = String(w?.fingerprint || 'unknown').slice(0, 16);
+      const msg = `Expired waiver (${fp}) expired on ${w?.expires || 'unknown'}`;
+      return `    <testcase classname="policy" name="${escapeXml(`expired-waiver (${fp})`)}">\n      <failure message="${escapeXml(msg)}" type="expired_waiver">${escapeXml(msg)}</failure>\n    </testcase>`;
+    });
+    totalTests += expiredWaivers.length;
+    totalFailures += expiredWaivers.length;
+    suiteBlocks.push(
+      `  <testsuite name="kaira-audit/policy" tests="${expiredWaivers.length}" failures="${expiredWaivers.length}" errors="0" skipped="0">\n${waiverCases.join('\n')}\n  </testsuite>`
+    );
+  }
+
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<testsuites name="kaira-audit" tests="${totalTests}" failures="${totalFailures}" errors="${totalErrors}" skipped="${totalSkipped}">`,

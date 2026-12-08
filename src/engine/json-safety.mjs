@@ -302,12 +302,14 @@ export function parseJsonSafe(input, options = {}) {
   }
 }
 
+const READ_NONBLOCK_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
+
 /**
  * Reads and safely parses a JSON file asynchronously using a single open handle with bounded read size.
  */
 export async function readJsonFileSafe(filePath, options = {}) {
   const limits = resolveLimits({ label: options.label || filePath, ...options });
-  const fh = await openFile(filePath, 'r');
+  const fh = await openFile(filePath, READ_NONBLOCK_FLAGS);
   try {
     const st = await fh.stat();
     if (!st.isFile()) {
@@ -343,7 +345,7 @@ export async function readJsonFileSafe(filePath, options = {}) {
  */
 export function readJsonFileSafeSync(filePath, options = {}) {
   const limits = resolveLimits({ label: options.label || filePath, ...options });
-  const fd = fs.openSync(filePath, 'r');
+  const fd = fs.openSync(filePath, READ_NONBLOCK_FLAGS);
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) {

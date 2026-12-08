@@ -169,6 +169,33 @@ export function scrubPiiString(text) {
   return out;
 }
 
+const PII_RULE_SPECS = [
+  {
+    re: EMAIL_RE,
+    ruleId: 'pii/personal-email',
+    ruleName: 'Personal Email Address',
+    accept: (m) => !isIgnoredEmail(m[1], m[2]),
+  },
+  {
+    re: IBAN_RE,
+    ruleId: 'pii/iban',
+    ruleName: 'IBAN Bank Account Number',
+    accept: (m) => isValidIban(m[1]),
+  },
+  {
+    re: SSN_RE,
+    ruleId: 'pii/ssn',
+    ruleName: 'US Social Security Number',
+    accept: () => true,
+  },
+  {
+    re: CARD_RE,
+    ruleId: 'pii/payment-card',
+    ruleName: 'Payment Card Number',
+    accept: (m) => isValidPaymentCard(m[0]),
+  },
+];
+
 function scanPiiInFile(repoPath, content) {
   const findings = [];
   const lines = content.split(/\r?\n/);
@@ -178,16 +205,16 @@ function scanPiiInFile(repoPath, content) {
     const lineNum = i + 1;
     const lhs = extractAssignmentLhs(line);
 
-    EMAIL_RE.lastIndex = 0;
-    let m;
-    while ((m = EMAIL_RE.exec(line)) !== null) {
-      const [, localPart, domain] = m;
-      if (!isIgnoredEmail(localPart, domain)) {
+    for (const spec of PII_RULE_SPECS) {
+      spec.re.lastIndex = 0;
+      let m;
+      while ((m = spec.re.exec(line)) !== null) {
+        if (!spec.accept(m)) continue;
         findings.push(
           redactFinding({
             adapterId: 'hygiene-compliance',
-            ruleId: 'pii/personal-email',
-            ruleName: 'Personal Email Address',
+            ruleId: spec.ruleId,
+            ruleName: spec.ruleName,
             category: 'pii',
             level: 'warning',
             path: repoPath,
@@ -199,72 +226,8 @@ function scanPiiInFile(repoPath, content) {
           })
         );
       }
+      spec.re.lastIndex = 0;
     }
-    EMAIL_RE.lastIndex = 0;
-
-    IBAN_RE.lastIndex = 0;
-    while ((m = IBAN_RE.exec(line)) !== null) {
-      if (isValidIban(m[1])) {
-        findings.push(
-          redactFinding({
-            adapterId: 'hygiene-compliance',
-            ruleId: 'pii/iban',
-            ruleName: 'IBAN Bank Account Number',
-            category: 'pii',
-            level: 'warning',
-            path: repoPath,
-            line: lineNum,
-            column: m.index + 1,
-            in_head: true,
-            assignmentLhs: lhs,
-            snippet: null,
-          })
-        );
-      }
-    }
-    IBAN_RE.lastIndex = 0;
-
-    SSN_RE.lastIndex = 0;
-    while ((m = SSN_RE.exec(line)) !== null) {
-      findings.push(
-        redactFinding({
-          adapterId: 'hygiene-compliance',
-          ruleId: 'pii/ssn',
-          ruleName: 'US Social Security Number',
-          category: 'pii',
-          level: 'warning',
-          path: repoPath,
-          line: lineNum,
-          column: m.index + 1,
-          in_head: true,
-          assignmentLhs: lhs,
-          snippet: null,
-        })
-      );
-    }
-    SSN_RE.lastIndex = 0;
-
-    CARD_RE.lastIndex = 0;
-    while ((m = CARD_RE.exec(line)) !== null) {
-      if (isValidPaymentCard(m[0])) {
-        findings.push(
-          redactFinding({
-            adapterId: 'hygiene-compliance',
-            ruleId: 'pii/payment-card',
-            ruleName: 'Payment Card Number',
-            category: 'pii',
-            level: 'warning',
-            path: repoPath,
-            line: lineNum,
-            column: m.index + 1,
-            in_head: true,
-            assignmentLhs: lhs,
-            snippet: null,
-          })
-        );
-      }
-    }
-    CARD_RE.lastIndex = 0;
   }
 
   return findings;

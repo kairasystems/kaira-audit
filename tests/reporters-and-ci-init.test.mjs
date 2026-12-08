@@ -217,4 +217,12 @@ test('renderJunitReport aligns failures with evaluated policy and excludes advis
     policy: { failOn: 'error', failOnConfirmedLlm: true },
   });
   assert.match(llmFailXml, /<testsuites[^>]*failures="2"/);
+
+  // Expired waivers in policy must also emit JUnit failure
+  const expiredWaiverXml = renderJunitReport({
+    ...sample,
+    policy: { failOn: 'none', expiredWaivers: [{ fingerprint: 'abc123', expires: '2020-01-01' }] },
+  });
+  assert.match(expiredWaiverXml, /<testsuites[^>]*failures="1"/);
+  assert.match(expiredWaiverXml, /expired-waiver/);
 });

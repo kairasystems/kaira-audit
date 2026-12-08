@@ -724,8 +724,8 @@ export function buildVerifierPacket({
   const realRepoRoot = resolveRealRepoRoot(repoRoot);
   const radius = Math.max(5, Number(sliceRadius) || DEFAULT_SLICE_RADIUS);
 
-  // Strip Hunter rationale/reasoning transcript strictly
-  const claimsPayload = (candidates || []).map((c) => ({
+  // Strip Hunter rationale/reasoning transcript strictly and fit whole JSON claim objects within maxBytes
+  const rawClaims = (candidates || []).map((c) => ({
     candidateId: c.candidateId,
     ruleId: c.ruleId,
     ...(c.attackClass ? { attackClass: c.attackClass } : {}),
@@ -739,9 +739,30 @@ export function buildVerifierPacket({
     ...(c.suggestedFix ? { suggestedFix: c.suggestedFix } : {}),
   }));
 
-  let claimsBlock = scrubPiiString(`# Candidate Claims\n${JSON.stringify(scrubDeep(claimsPayload))}\n\n`);
-  if (Buffer.byteLength(claimsBlock, 'utf8') > maxBytes) {
-    claimsBlock = truncateUtf8Safe(claimsBlock, maxBytes, '');
+  const formatClaimsBlock = (list) =>
+    scrubPiiString(`# Candidate Claims\n${JSON.stringify(scrubDeep(list))}\n\n`);
+  const fittedClaims = [];
+  let claimsBlock = formatClaimsBlock([]);
+  for (const claim of rawClaims) {
+    let nextBlock = formatClaimsBlock([...fittedClaims, claim]);
+    if (Buffer.byteLength(nextBlock, 'utf8') <= maxBytes) {
+      fittedClaims.push(claim);
+      claimsBlock = nextBlock;
+      continue;
+    }
+    if (fittedClaims.length === 0) {
+      const compactClaim = {
+        ...claim,
+        message: truncateUtf8Safe(String(claim.message || ''), Math.max(64, Math.floor(maxBytes / 3)), ''),
+        ...(claim.suggestedFix ? { suggestedFix: truncateUtf8Safe(String(claim.suggestedFix), 120, '') } : {}),
+      };
+      nextBlock = formatClaimsBlock([compactClaim]);
+      if (Buffer.byteLength(nextBlock, 'utf8') <= maxBytes) {
+        fittedClaims.push(compactClaim);
+        claimsBlock = nextBlock;
+      }
+    }
+    break;
   }
   const chunks = [claimsBlock];
   let usedBytes = Buffer.byteLength(claimsBlock, 'utf8');
@@ -787,7 +808,15 @@ export function buildVerifierPacket({
     if (usedBytes + overhead >= maxBytes) break;
 
     const remaining = maxBytes - usedBytes - overhead;
-    const body = truncateUtf8Safe(bodyRaw, remaining, '');
+    const fittedLines = [];
+    let bodyBytes = 0;
+    for (const sl of sliceLines) {
+      const addBytes = Buffer.byteLength((fittedLines.length > 0 ? '\n' : '') + sl, 'utf8');
+      if (bodyBytes + addBytes > remaining) break;
+      fittedLines.push(sl);
+      bodyBytes += addBytes;
+    }
+    const body = fittedLines.join('\n');
     const transmittedRanges = extractTransmittedLineRanges(body);
     if (transmittedRanges.length === 0) continue;
     const block = `${fileHeader}${body}${fileFooter}`;

@@ -1973,17 +1973,15 @@ const Parser={
             // Python-specific security checks
             var isPyFile=f.name.endsWith('.py')||f.name.endsWith('.pyw');
             if(isPyFile&&scanContent){
+                function pushPyLineIssue(re,title,desc){
+                    if(!re.test(scanContent))return;
+                    var pyLines=getLines();
+                    var ln=pyLines.findIndex(function(l){return re.test(l);});
+                    issues.push({severity:'high',title:title,file:f.name,path:f.path,line:ln>=0?ln+1:undefined,desc:desc,code:ln>=0?pyLines[ln].trim().substring(0,80):''});
+                }
                 // eval() and exec() - arbitrary code execution
-                if(scanContent.match(/\beval\s*\(/)){
-                    var pyEvalLines=getLines();
-                    var evalLine=pyEvalLines.findIndex(function(l){return l.match(/\beval\s*\(/);});
-                    issues.push({severity:'high',title:'Python eval()',file:f.name,path:f.path,line:evalLine>=0?evalLine+1:undefined,desc:'eval() executes arbitrary Python code. Use ast.literal_eval() for safe parsing.',code:evalLine>=0?pyEvalLines[evalLine].trim().substring(0,80):''});
-                }
-                if(scanContent.match(/\bexec\s*\(/)){
-                    var pyExecLines=getLines();
-                    var execLine=pyExecLines.findIndex(function(l){return l.match(/\bexec\s*\(/);});
-                    issues.push({severity:'high',title:'Python exec()',file:f.name,path:f.path,line:execLine>=0?execLine+1:undefined,desc:'exec() executes arbitrary Python code. This is almost always a security risk.',code:execLine>=0?pyExecLines[execLine].trim().substring(0,80):''});
-                }
+                pushPyLineIssue(/\beval\s*\(/,'Python eval()','eval() executes arbitrary Python code. Use ast.literal_eval() for safe parsing.');
+                pushPyLineIssue(/\bexec\s*\(/,'Python exec()','exec() executes arbitrary Python code. This is almost always a security risk.');
                 // pickle - deserialization attacks
                 if(scanContent.match(/\bpickle\.load/)||scanContent.match(/\bunpickle/)){
                     issues.push({severity:'high',title:'Pickle Deserialization',file:f.name,path:f.path,desc:'pickle.load() can execute arbitrary code from untrusted data. Use JSON or safe alternatives.',code:''});
@@ -1993,11 +1991,7 @@ const Parser={
                     issues.push({severity:'high',title:'Shell Injection Risk',file:f.name,path:f.path,desc:'subprocess with shell=True is vulnerable to command injection. Use shell=False with a list of args.',code:''});
                 }
                 // os.system / os.popen - command injection
-                if(scanContent.match(/\bos\.system\s*\(/)||scanContent.match(/\bos\.popen\s*\(/)){
-                    var pyOsLines=getLines();
-                    var osLine=pyOsLines.findIndex(function(l){return l.match(/\bos\.(system|popen)\s*\(/);});
-                    issues.push({severity:'high',title:'OS Command Execution',file:f.name,path:f.path,line:osLine>=0?osLine+1:undefined,desc:'os.system()/os.popen() are vulnerable to command injection. Use subprocess with shell=False.',code:osLine>=0?pyOsLines[osLine].trim().substring(0,80):''});
-                }
+                pushPyLineIssue(/\bos\.(?:system|popen)\s*\(/,'OS Command Execution','os.system()/os.popen() are vulnerable to command injection. Use subprocess with shell=False.');
                 // __import__ - dynamic imports
                 if(scanContent.match(/__import__\s*\(/)){
                     issues.push({severity:'medium',title:'Dynamic Import',file:f.name,path:f.path,desc:'__import__() with user input can load arbitrary modules. Validate module names against an allowlist.',code:''});

@@ -795,7 +795,7 @@ export async function runAudit(options = {}) {
     await writeJunitReport(junitTarget, {
       sarifLog,
       manifest: bundle.manifest,
-      policy: { failOn, failOnConfirmedLlm },
+      policy: { failOn, failOnConfirmedLlm, expiredWaivers: policy.expiredWaivers },
     });
     reports.junit = junitTarget;
   }
