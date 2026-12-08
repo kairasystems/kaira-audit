@@ -11,12 +11,13 @@ import {
   getBaselineStatus,
   loadBaseline,
   runAudit,
+  runCiInit,
   runDoctor,
   writeBaselineFile,
 } from '../src/engine/index.mjs';
 import { startViewerServer } from '../src/viewer/server.mjs';
 
-const KNOWN_COMMANDS = new Set(['scan', 'view', 'baseline', 'doctor']);
+const KNOWN_COMMANDS = new Set(['scan', 'view', 'baseline', 'doctor', 'ci']);
 const CLI_VERSION = ENGINE_VERSION;
 
 export function formatHelp(command = null) {
@@ -58,6 +59,8 @@ export function formatHelp(command = null) {
       '  --no-cache                           Bypass LLM advisory cache',
       '  --llm-dry-run                        Build scrubbed LLM packet without invoking model',
       '  --fail-on-confirmed-llm              Exit 1 on unsuppressed confirmed LLM findings',
+      '  --format <list>                      Comma-separated outputs: sarif,json,markdown,junit',
+      '  --report-out <path>                  Override output path for markdown/junit reports',
       '  --json                               Emit machine-readable JSON summary',
     ].join('\n');
   }
@@ -75,6 +78,13 @@ export function formatHelp(command = null) {
       'Inspect or maintain .kaira-audit.baseline.json and .kaira-audit.waivers.json.',
     ].join('\n');
   }
+  if (command === 'ci') {
+    return [
+      'Usage: kaira-audit ci init [dir] [--platform forgejo|github|both] [--profile fast|deep|forensics] [--force] [--json]',
+      '',
+      'Scaffold Forgejo-first CI workflow templates for Kaira Audit.',
+    ].join('\n');
+  }
   return [
     `kaira-audit v${CLI_VERSION} — Graph-backed SARIF audit workbench`,
     '',
@@ -84,6 +94,7 @@ export function formatHelp(command = null) {
     '  scan [dir]                       Run deterministic audit and emit .kaira-audit/ bundle',
     '  view [bundle-dir]                Inspect an Audit Bundle in the read-only localhost UI',
     '  baseline <status|update|prune>   Manage baseline ratchet and expiring waivers',
+    '  ci init [dir]                    Scaffold Forgejo-first CI workflow templates',
     '  doctor [dir]                     Verify Node >=18, vendored WASMs, git, and PATH adapters',
     '',
     'Global options:',
@@ -101,6 +112,7 @@ function takeOptionValue(rest, idx, flag) {
 }
 
 const VALID_FAIL_ON_CLI = new Set(['error', 'warning', 'note', 'none']);
+const VALID_SCAN_FORMATS_CLI = new Set(['sarif', 'json', 'markdown', 'junit']);
 
 function parseScanArgs(rest) {
   const opts = {
@@ -125,6 +137,8 @@ function parseScanArgs(rest) {
     noCache: false,
     llmDryRun: false,
     failOnConfirmedLlm: false,
+    formats: ['sarif'],
+    reportOut: null,
     json: false,
   };
   let positionalSeen = false;
@@ -153,6 +167,8 @@ function parseScanArgs(rest) {
         '--max-commits',
         '--llm-bin',
         '--cache-dir',
+        '--format',
+        '--report-out',
       ].includes(tok)
     ) {
       const taken = takeOptionValue(rest, i, tok);
@@ -180,6 +196,13 @@ function parseScanArgs(rest) {
         opts.maxCommits = n;
       } else if (tok === '--llm-bin') opts.llmBin = val;
       else if (tok === '--cache-dir') opts.cacheDir = val;
+      else if (tok === '--format') {
+        const parts = val.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+        if (parts.length === 0 || parts.some((p) => !VALID_SCAN_FORMATS_CLI.has(p))) {
+          return { kind: 'error', message: `Invalid --format value: ${val}` };
+        }
+        opts.formats = parts;
+      } else if (tok === '--report-out') opts.reportOut = val;
     } else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
     else if (!positionalSeen) {
       opts.targetDir = tok;
@@ -245,6 +268,35 @@ function parseViewArgs(rest) {
   return { kind: 'command', command: 'view', ...opts };
 }
 
+function parseCiArgs(rest) {
+  const action = rest[0];
+  if (action !== 'init') {
+    return { kind: 'error', message: 'ci requires subcommand <init>' };
+  }
+  const opts = { targetDir: '.', platform: null, profile: 'fast', force: false, json: false };
+  let positionalSeen = false;
+  for (let i = 1; i < rest.length; i++) {
+    const tok = rest[i];
+    if (tok === '--force') opts.force = true;
+    else if (tok === '--json') opts.json = true;
+    else if (tok === '--platform' || tok === '--profile') {
+      const taken = takeOptionValue(rest, i, tok);
+      if (taken.error) return { kind: 'error', message: taken.error };
+      i = taken.nextIdx;
+      if (tok === '--platform') opts.platform = taken.value.toLowerCase();
+      else opts.profile = taken.value.toLowerCase();
+    } else if (tok.startsWith('-')) {
+      return { kind: 'error', message: `Unknown option for ci init: ${tok}` };
+    } else if (!positionalSeen) {
+      opts.targetDir = tok;
+      positionalSeen = true;
+    } else {
+      return { kind: 'error', message: `Unexpected argument for ci init: ${tok}` };
+    }
+  }
+  return { kind: 'command', command: 'ci', action, ...opts };
+}
+
 export function parseCliArgs(argv) {
   const args = argv.slice(2);
   if (args.length === 0) {
@@ -293,6 +345,7 @@ export function parseCliArgs(argv) {
   if (command === 'scan') return parseScanArgs(rest);
   if (command === 'view') return parseViewArgs(rest);
   if (command === 'baseline') return parseBaselineArgs(rest);
+  if (command === 'ci') return parseCiArgs(rest);
   return { kind: 'command', command, rest };
 }
 
@@ -342,6 +395,13 @@ function formatScanSummary(result) {
     const v = result.llmMeta.verdicts;
     lines.push(
       `  llm:      confirmed=${v.confirmed}, needs_validation=${v.needs_validation}, rejected=${v.rejected}, calls=${result.llmMeta.callsUsed || 0}/${result.llmMeta.maxCalls || 3}`
+    );
+  }
+  if (result.reports && Object.keys(result.reports).length > 0) {
+    lines.push(
+      `  reports:  ${Object.entries(result.reports)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', ')}`
     );
   }
   if (result.baselineUpdated) {
@@ -400,14 +460,17 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         noCache: parsed.noCache,
         llmDryRun: parsed.llmDryRun,
         failOnConfirmedLlm: parsed.failOnConfirmedLlm,
+        formats: parsed.formats,
+        reportOut: parsed.reportOut || undefined,
         toolVersion: CLI_VERSION,
       });
-      if (parsed.json) {
+      if (parsed.json || parsed.formats.includes('json')) {
         io.stdout.write(
           JSON.stringify(
             {
               exitCode: result.exitCode,
               outDir: result.bundle.outDir,
+              reports: result.reports,
               manifest: result.manifest,
               policy: { reasons: result.policy.reasons },
               ...(result.llmMeta ? { llmMeta: result.llmMeta } : {}),
@@ -420,6 +483,21 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         io.stdout.write(formatScanSummary(result) + '\n');
       }
       return result.exitCode;
+    }
+
+    if (parsed.command === 'ci' && parsed.action === 'init') {
+      const ciRes = await runCiInit({
+        repoRoot: parsed.targetDir,
+        platform: parsed.platform,
+        profile: parsed.profile,
+        force: parsed.force,
+      });
+      io.stdout.write(
+        parsed.json
+          ? JSON.stringify(ciRes, null, 2) + '\n'
+          : `kaira-audit ci init (${ciRes.platform}) — profile: ${ciRes.profile}\n  written: ${ciRes.written.join(', ')}\n`
+      );
+      return 0;
     }
 
     if (parsed.command === 'view') {

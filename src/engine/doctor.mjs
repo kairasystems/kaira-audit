@@ -11,7 +11,9 @@ import { findBinaryOnPath } from './process-utils.mjs';
 
 export { findBinaryOnPath };
 import { astGrepAdapter } from './adapters/ast-grep.mjs';
+import { banditAdapter } from './adapters/bandit.mjs';
 import { clippyAdapter } from './adapters/clippy.mjs';
+import { gitleaksAdapter } from './adapters/gitleaks.mjs';
 import { mypyAdapter } from './adapters/mypy.mjs';
 import { osvScannerAdapter } from './adapters/osv-scanner.mjs';
 import { ruffAdapter } from './adapters/ruff.mjs';
@@ -23,10 +25,12 @@ const DEFAULT_PACKAGE_ROOT = join(__dirname, '..', '..');
 const OPTIONAL_ADAPTER_SPECS = [
   astGrepAdapter,
   ruffAdapter,
+  banditAdapter,
   mypyAdapter,
   clippyAdapter,
   osvScannerAdapter,
   semgrepAdapter,
+  gitleaksAdapter,
 ].map((a) => ({ id: a.id, binaries: a.binaries }));
 
 function checkNodeRuntime(nodeVersion) {

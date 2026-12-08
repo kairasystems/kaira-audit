@@ -1,4 +1,4 @@
-import { assertSecretSafePayload, isSecretFinding, scrubDeep } from './redaction.mjs';
+import { assertSecretSafePayload, isPiiFinding, isSecretFinding, scrubDeep } from './redaction.mjs';
 import { PRIORITY_MODEL, PRIORITY_TRANSPARENCY_LABEL } from './scoring.mjs';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
@@ -37,7 +37,7 @@ function buildSarifCodeFlows(trace) {
 }
 
 function buildResult(finding) {
-  const secret = isSecretFinding(finding);
+  const evidenceOnly = isSecretFinding(finding) || isPiiFinding(finding);
   const uri = String(finding.path || '').replace(/\\/g, '/');
   const region = {
     startLine: Number.isInteger(finding.line) && finding.line > 0 ? finding.line : 1,
@@ -45,7 +45,7 @@ function buildResult(finding) {
   if (Number.isInteger(finding.column) && finding.column > 0) {
     region.startColumn = finding.column;
   }
-  if (!secret && typeof finding.snippet === 'string' && finding.snippet.length > 0) {
+  if (!evidenceOnly && typeof finding.snippet === 'string' && finding.snippet.length > 0) {
     region.snippet = { text: finding.snippet };
   }
 
@@ -119,7 +119,7 @@ function buildResult(finding) {
     },
   };
 
-  if (!secret && Array.isArray(finding.trace) && finding.trace.length > 0) {
+  if (!evidenceOnly && Array.isArray(finding.trace) && finding.trace.length > 0) {
     result.codeFlows = buildSarifCodeFlows(finding.trace);
   }
   if (finding.baselineState) {

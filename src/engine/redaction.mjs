@@ -110,12 +110,23 @@ export function scrubDeep(value) {
 }
 
 const SECRET_RULE_RE = /(?:^|\/|-|_)(?:hardcoded[-_]?secret|secret|credential|api[-_]?key|private[-_]?key)(?:$|\/|-|_)/i;
+const PII_RULE_RE = /^pii\//i;
 
 export function isSecretFinding(finding) {
   if (!finding || typeof finding !== 'object') return false;
   if (finding.category === 'secret') return true;
   if (finding.properties && finding.properties.kaira && finding.properties.kaira.category === 'secret') return true;
   if (typeof finding.ruleId === 'string' && (finding.ruleId.startsWith('secret/') || SECRET_RULE_RE.test(finding.ruleId))) {
+    return true;
+  }
+  return false;
+}
+
+export function isPiiFinding(finding) {
+  if (!finding || typeof finding !== 'object') return false;
+  if (finding.category === 'pii') return true;
+  if (finding.properties && finding.properties.kaira && finding.properties.kaira.category === 'pii') return true;
+  if (typeof finding.ruleId === 'string' && PII_RULE_RE.test(finding.ruleId)) {
     return true;
   }
   return false;
@@ -141,15 +152,36 @@ export function formatRedactedSecretMessage(finding) {
   return `Potential ${ruleName} detected in ${uri}:${line} (content redacted)`;
 }
 
+export function formatRedactedPiiMessage(finding) {
+  const ruleName = finding.ruleName || finding.ruleId || 'PII';
+  const uri = finding.path || 'unknown';
+  const line = finding.line || 1;
+  return `Potential ${ruleName} detected in ${uri}:${line} (content redacted)`;
+}
+
+function stripSensitiveFields(clean) {
+  delete clean.contextRegion;
+  delete clean.codeFlows;
+  delete clean.fixes;
+  delete clean.relatedLocations;
+  delete clean.rawMatch;
+  delete clean.trace;
+  delete clean.conditions;
+  delete clean.validationBlocker;
+  delete clean.remediation;
+  return clean;
+}
+
 export function redactFinding(finding) {
   const secret = isSecretFinding(finding);
+  const pii = !secret && isPiiFinding(finding);
   const safeLhs =
     typeof finding.assignmentLhs === 'string' && SAFE_LHS_RE.test(finding.assignmentLhs)
       ? finding.assignmentLhs
       : null;
 
   if (secret) {
-    const clean = {
+    return stripSensitiveFields({
       ...finding,
       category: 'secret',
       in_head: finding.in_head !== undefined ? Boolean(finding.in_head) : true,
@@ -159,17 +191,21 @@ export function redactFinding(finding) {
       assignmentLhs: safeLhs,
       message: formatRedactedSecretMessage(finding),
       snippet: null,
-    };
-    delete clean.contextRegion;
-    delete clean.codeFlows;
-    delete clean.fixes;
-    delete clean.relatedLocations;
-    delete clean.rawMatch;
-    delete clean.trace;
-    delete clean.conditions;
-    delete clean.validationBlocker;
-    delete clean.remediation;
-    return clean;
+    });
+  }
+
+  if (pii) {
+    return stripSensitiveFields({
+      ...finding,
+      category: 'pii',
+      in_head: finding.in_head !== undefined ? Boolean(finding.in_head) : true,
+      blob_oid: null,
+      commit_sha: null,
+      enclosingSymbol: finding.enclosingSymbol || null,
+      assignmentLhs: safeLhs,
+      message: formatRedactedPiiMessage(finding),
+      snippet: null,
+    });
   }
 
   let snippet = null;
@@ -333,19 +369,20 @@ export function assertSecretSafePayload(payload, contextLabel = 'artifact') {
       const results = payload.runs[r]?.results || [];
       for (let i = 0; i < results.length; i++) {
         const res = results[i];
-        const isSecret = isSecretFinding(res);
-        if (!isSecret) continue;
+        const evidenceOnly = isSecretFinding(res) || isPiiFinding(res);
+        if (!evidenceOnly) continue;
+        const kindLabel = isPiiFinding(res) ? 'PII' : 'secret';
 
         if (Array.isArray(res.fixes) && res.fixes.length > 0) {
           throw new PreWriteLeakGuardError(
-            `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] contains fixes`
+            `Pre-write leak guard aborted ${contextLabel}: ${kindLabel} result runs[${r}].results[${i}] contains fixes`
           );
         }
         for (const loc of res.locations || []) {
           const pl = loc?.physicalLocation;
           if (pl?.region?.snippet || pl?.contextRegion) {
             throw new PreWriteLeakGuardError(
-              `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] retains region snippet or contextRegion`
+              `Pre-write leak guard aborted ${contextLabel}: ${kindLabel} result runs[${r}].results[${i}] retains region snippet or contextRegion`
             );
           }
         }
@@ -353,7 +390,7 @@ export function assertSecretSafePayload(payload, contextLabel = 'artifact') {
           const pl = loc?.physicalLocation;
           if (pl?.region?.snippet || pl?.contextRegion) {
             throw new PreWriteLeakGuardError(
-              `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] retains relatedLocations snippet or contextRegion`
+              `Pre-write leak guard aborted ${contextLabel}: ${kindLabel} result runs[${r}].results[${i}] retains relatedLocations snippet or contextRegion`
             );
           }
         }
@@ -363,7 +400,7 @@ export function assertSecretSafePayload(payload, contextLabel = 'artifact') {
               const pl = tfl?.location?.physicalLocation;
               if (pl?.region?.snippet || pl?.contextRegion) {
                 throw new PreWriteLeakGuardError(
-                  `Pre-write leak guard aborted ${contextLabel}: secret result runs[${r}].results[${i}] retains codeFlows snippet or contextRegion`
+                  `Pre-write leak guard aborted ${contextLabel}: ${kindLabel} result runs[${r}].results[${i}] retains codeFlows snippet or contextRegion`
                 );
               }
             }

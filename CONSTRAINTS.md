@@ -1,6 +1,6 @@
 # Constraints
 
-Last reviewed: 2026-12-07 by @kairasystems
+Last reviewed: 2026-12-08 by @kairasystems
 
 ## Floor (always enforced, no setup required)
 - No new suppression comments: `@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, `eslint-disable`, `biome-ignore`, `# noqa`, `# type: ignore`
@@ -22,9 +22,9 @@ Last reviewed: 2026-12-07 by @kairasystems
 ## Measured, not yet enforced (Ratchets)
 | Metric | Today | Direction |
 |---|---|---|
-| Slice 1+ engine & CLI test count | 79 | must not fall |
-| `src/` + `cli/` line coverage | 87.56% | must not fall |
-| Self-dogfooding scan (`kaira-audit scan .`) | pass (Slice 3) | must not regress |
+| Slice 1+ engine & CLI test count | 142 | must not fall |
+| `src/` + `cli/` line coverage | 91.19% | must not fall |
+| Self-dogfooding scan (`kaira-audit scan .`) | pass (Slice v2.4) | must not regress |
 
 ## Exceptions
 | ID | Rule | Path | Reason | Owner | Expires |

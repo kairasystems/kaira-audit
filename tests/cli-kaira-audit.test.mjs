@@ -66,7 +66,9 @@ test('kaira-audit doctor and doctor --json verify Node >=18, vendor manifest/WAS
   assert.equal(report.checks.vendor.assetCount, 35);
   assert.ok(report.checks.vendor.wasmCount >= 18);
   assert.ok(Array.isArray(report.checks.adapters));
-  assert.equal(report.checks.adapters.length, 6);
+  assert.equal(report.checks.adapters.length, 8);
+  assert.ok(report.checks.adapters.some((a) => a.id === 'gitleaks'));
+  assert.ok(report.checks.adapters.some((a) => a.id === 'bandit'));
 });
 
 test('runDoctor fails closed (exitCode 2) on Node <18 or broken vendor assets, but stays healthy when optional adapters are missing', async (t) => {

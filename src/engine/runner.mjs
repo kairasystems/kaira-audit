@@ -19,10 +19,13 @@ export {
 };
 import { agentSurfaceAdapter } from './adapters/agent-surface.mjs';
 import { astGrepAdapter } from './adapters/ast-grep.mjs';
+import { banditAdapter } from './adapters/bandit.mjs';
 import { clippyAdapter } from './adapters/clippy.mjs';
 import { floorGuardAdapter } from './adapters/floor-guard.mjs';
 import { gitForensicsAdapter } from './adapters/git-forensics.mjs';
+import { deduplicateGitleaksFindings, gitleaksAdapter } from './adapters/gitleaks.mjs';
 import { graphAstAdapter } from './adapters/graph-ast.mjs';
+import { hygieneComplianceAdapter } from './adapters/hygiene-compliance.mjs';
 import { mypyAdapter } from './adapters/mypy.mjs';
 import { osvScannerAdapter } from './adapters/osv-scanner.mjs';
 import { ruffAdapter } from './adapters/ruff.mjs';
@@ -48,18 +51,53 @@ import {
   writeBaselineFile,
 } from './ratchet.mjs';
 import { redactFinding, scanWorkingTreeSecrets } from './redaction.mjs';
+import { writeJunitReport } from './reporters/junit.mjs';
+import { writeMarkdownReport } from './reporters/markdown.mjs';
 import { buildSarifLog } from './sarif.mjs';
 import { scoreFinding } from './scoring.mjs';
+
+const VALID_SCAN_FORMATS = new Set(['sarif', 'json', 'markdown', 'junit']);
+
+function normalizeScanFormats(formats) {
+  if (!formats) return ['sarif'];
+  const list = Array.isArray(formats) ? formats : String(formats).split(',');
+  const out = [];
+  for (const raw of list) {
+    const fmt = String(raw || '').trim().toLowerCase();
+    if (!fmt) continue;
+    if (!VALID_SCAN_FORMATS.has(fmt)) {
+      throw new ConfigValidationError(`Invalid --format "${fmt}": expected sarif, json, markdown, or junit`);
+    }
+    if (!out.includes(fmt)) out.push(fmt);
+  }
+  return out.length > 0 ? out : ['sarif'];
+}
+
+function resolveReportTargetPath(format, outDir, reportOut, hasBothMarkdownAndJunit) {
+  const defaultName = format === 'markdown' ? 'report.md' : 'junit.xml';
+  if (!reportOut) return join(outDir, defaultName);
+  const resolved = resolve(reportOut);
+  if (!hasBothMarkdownAndJunit && (resolved.endsWith('.md') || resolved.endsWith('.xml'))) {
+    return resolved;
+  }
+  if (format === 'markdown' && resolved.endsWith('.md')) return resolved;
+  if (format === 'junit' && resolved.endsWith('.xml')) return resolved;
+  return resolved.endsWith('.md') || resolved.endsWith('.xml')
+    ? join(outDir, defaultName)
+    : join(resolved, defaultName);
+}
 
 const execFileAsync = promisify(execFile);
 
 export const EXTERNAL_ADAPTERS = [
   astGrepAdapter,
   ruffAdapter,
+  banditAdapter,
   mypyAdapter,
   clippyAdapter,
   osvScannerAdapter,
   semgrepAdapter,
+  gitleaksAdapter,
 ];
 
 const EXTERNAL_BY_ID = new Map(EXTERNAL_ADAPTERS.map((a) => [a.id, a]));
@@ -68,6 +106,7 @@ const ALL_KNOWN_ADAPTER_IDS = new Set([
   'secrets',
   'unicode-smuggle',
   'agent-surface',
+  'hygiene-compliance',
   'floor-guard',
   'git-forensics',
   'second-opinion',
@@ -76,8 +115,8 @@ const ALL_KNOWN_ADAPTER_IDS = new Set([
 
 const PROFILE_DEFAULTS = {
   fast: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff'],
-  deep: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff', 'mypy', 'clippy', 'osv-scanner', 'semgrep'],
-  forensics: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff', 'git-forensics'],
+  deep: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'hygiene-compliance', 'floor-guard', 'ast-grep', 'ruff', 'bandit', 'mypy', 'clippy', 'osv-scanner', 'semgrep', 'gitleaks'],
+  forensics: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff', 'git-forensics', 'gitleaks'],
   llm: ['graph-ast', 'secrets', 'unicode-smuggle', 'agent-surface', 'floor-guard', 'ast-grep', 'ruff', 'second-opinion'],
 };
 
@@ -253,6 +292,7 @@ export async function runAudit(options = {}) {
   const repoRoot = resolve(options.repoRoot || process.cwd());
   const outDir = resolve(options.outDir || join(repoRoot, '.kaira-audit'));
   const toolVersion = options.toolVersion || '0.1.0';
+  const formats = normalizeScanFormats(options.formats);
 
   const repoConfig = await loadRepoConfig(repoRoot, { configPath: options.configPath });
   const profile = options.profile || repoConfig.profile || 'fast';
@@ -358,6 +398,21 @@ export async function runAudit(options = {}) {
     });
   }
 
+  // 2d. Built-in hygiene-compliance detector
+  if (selectedSet.has('hygiene-compliance')) {
+    const hcRes = await hygieneComplianceAdapter.run({
+      repoRoot,
+      excludePatterns,
+    });
+    rawRuns.push({
+      adapterId: 'hygiene-compliance',
+      toolName: 'kaira-audit/hygiene-compliance',
+      executionSuccessful: true,
+      notifications: hcRes.notifications || [],
+      findings: hcRes.findings || [],
+    });
+  }
+
   // 3. Built-in floor-guard adapter
   if (selectedSet.has('floor-guard')) {
     const fgRes = await floorGuardAdapter.run({
@@ -405,12 +460,17 @@ export async function runAudit(options = {}) {
   const repoFilePaths = collectRepoFiles(repoRoot, { excludePatterns }).map((f) => f.path);
   const findBin = options.binaryFinder || ((bin) => findBinaryOnPath(bin, { pathEnv: options.pathEnv }));
   const execCmd = options.commandRunner || runExternalCommand;
+  const externalContext = {
+    repoRoot,
+    profile,
+    maxCommits: options.maxCommits ?? repoConfig.forensics?.maxCommits,
+  };
 
   for (const adapter of EXTERNAL_ADAPTERS) {
     if (!selectedSet.has(adapter.id)) continue;
     const isRequired = required.has(adapter.id);
     const adapterCfg = repoConfig.adapters[adapter.id] || {};
-    const eligibility = adapter.detectEligibility(repoRoot, repoFilePaths, adapterCfg);
+    const eligibility = adapter.detectEligibility(repoRoot, repoFilePaths, adapterCfg, externalContext);
 
     if (!eligibility.eligible) {
       if (isRequired) {
@@ -454,7 +514,7 @@ export async function runAudit(options = {}) {
       continue;
     }
 
-    const cmd = adapter.buildCommand(repoRoot, eligibility);
+    const cmd = adapter.buildCommand(repoRoot, eligibility, externalContext);
     const timeoutMs = adapterCfg.timeoutMs || adapter.defaultTimeoutMs || 30000;
     const res = await execCmd(binaryPath, cmd.args, {
       cwd: repoRoot,
@@ -494,7 +554,16 @@ export async function runAudit(options = {}) {
 
     let normalized;
     try {
-      normalized = adapter.normalize(res.stdout, res.stderr, { repoRoot });
+      normalized = adapter.normalize(res.stdout, res.stderr, externalContext);
+      if (adapter.id === 'gitleaks') {
+        const secretFindings = rawRuns.find((r) => r.adapterId === 'secrets')?.findings || [];
+        const gitForensicsFindings = rawRuns.find((r) => r.adapterId === 'git-forensics')?.findings || [];
+        normalized = deduplicateGitleaksFindings(normalized, {
+          secretFindings,
+          gitForensicsFindings,
+          profile,
+        });
+      }
     } catch (parseErr) {
       const msg = `Adapter ${adapter.id} output parse error: ${parseErr.message}`;
       if (isRequired) {
@@ -675,6 +744,28 @@ export async function runAudit(options = {}) {
     },
   });
 
+  const reports = {};
+  const wantMarkdown = formats.includes('markdown');
+  const wantJunit = formats.includes('junit');
+  const bothReports = wantMarkdown && wantJunit;
+  if (wantMarkdown) {
+    const mdTarget = resolveReportTargetPath('markdown', outDir, options.reportOut, bothReports);
+    await writeMarkdownReport(mdTarget, {
+      sarifLog,
+      manifest: bundle.manifest,
+      coverageLedger,
+    });
+    reports.markdown = mdTarget;
+  }
+  if (wantJunit) {
+    const junitTarget = resolveReportTargetPath('junit', outDir, options.reportOut, bothReports);
+    await writeJunitReport(junitTarget, {
+      sarifLog,
+      manifest: bundle.manifest,
+    });
+    reports.junit = junitTarget;
+  }
+
   const failOnConfirmedLlm = Boolean(options.failOnConfirmedLlm || repoConfig.llm?.failOnConfirmed);
   const policy = evaluatePolicy(allFindings, {
     failOn,
@@ -706,6 +797,8 @@ export async function runAudit(options = {}) {
     manifest: bundle.manifest,
     policy,
     baselineUpdated,
+    formats,
+    reports,
     surfaceCues: Array.from(surfaceCuesSet),
     ...(llmMetaResult ? { llmMeta: llmMetaResult, llmDryRun: Boolean(options.llmDryRun) } : {}),
   };

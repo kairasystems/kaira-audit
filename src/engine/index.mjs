@@ -52,8 +52,16 @@ export {
 export { graphAstAdapter } from './adapters/graph-ast.mjs';
 export { unicodeSmuggleAdapter, scanUnicodeSmuggling } from './adapters/unicode-smuggle.mjs';
 export { agentSurfaceAdapter, isAgentSurfacePath, scanAgentSurfaceFiles } from './adapters/agent-surface.mjs';
+export {
+  hygieneComplianceAdapter,
+  isValidIban,
+  isValidLuhn,
+  scanHygieneCompliance,
+} from './adapters/hygiene-compliance.mjs';
 export { floorGuardAdapter } from './adapters/floor-guard.mjs';
 export { gitForensicsAdapter } from './adapters/git-forensics.mjs';
+export { gitleaksAdapter, deduplicateGitleaksFindings } from './adapters/gitleaks.mjs';
+export { banditAdapter } from './adapters/bandit.mjs';
 export {
   LLM_CACHE_SCHEMA_VERSION,
   DEFAULT_CACHE_TTL_DAYS,
@@ -91,6 +99,8 @@ export {
   scrubString,
   scrubDeep,
   isSecretFinding,
+  isPiiFinding,
+  formatRedactedPiiMessage,
   redactFinding,
   scanWorkingTreeSecrets,
   assertSecretSafePayload,
@@ -103,6 +113,9 @@ export {
   scoreFinding,
 } from './scoring.mjs';
 export { SARIF_SCHEMA, SARIF_VERSION, buildSarifLog } from './sarif.mjs';
+export { renderMarkdownReport, writeMarkdownReport } from './reporters/markdown.mjs';
+export { escapeXml, renderJunitReport, writeJunitReport } from './reporters/junit.mjs';
+export { CiInitError, detectCiPlatform, renderWorkflowYaml, runCiInit } from './ci-init.mjs';
 export { BUNDLE_SCHEMA_VERSION, writeAuditBundle } from './bundle.mjs';
 export {
   ATTACK_PACK_IDS,
