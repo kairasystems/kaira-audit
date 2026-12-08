@@ -770,6 +770,13 @@ export async function runAudit(options = {}) {
     },
   });
 
+  const failOnConfirmedLlm = Boolean(options.failOnConfirmedLlm || repoConfig.llm?.failOnConfirmed);
+  const policy = evaluatePolicy(allFindings, {
+    failOn,
+    failOnConfirmedLlm,
+    expiredWaivers: allExpiredWaivers,
+  });
+
   const reports = {};
   const wantMarkdown = formats.includes('markdown');
   const wantJunit = formats.includes('junit');
@@ -788,16 +795,10 @@ export async function runAudit(options = {}) {
     await writeJunitReport(junitTarget, {
       sarifLog,
       manifest: bundle.manifest,
+      policy: { failOn, failOnConfirmedLlm },
     });
     reports.junit = junitTarget;
   }
-
-  const failOnConfirmedLlm = Boolean(options.failOnConfirmedLlm || repoConfig.llm?.failOnConfirmed);
-  const policy = evaluatePolicy(allFindings, {
-    failOn,
-    failOnConfirmedLlm,
-    expiredWaivers: allExpiredWaivers,
-  });
 
   let baselineUpdated = false;
   if (options.updateBaseline && !executionError) {

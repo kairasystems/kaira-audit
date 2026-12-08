@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -625,4 +625,22 @@ test('applyCarryForward preserves current llm-verified status on changed source 
   // 5 MiB CONFIG_JSON_LIMITS cap enforcement
   const oversized = '{"pad":"' + 'x'.repeat(5 * 1024 * 1024 + 64) + '"}';
   assert.throws(() => parseAndValidateCoverageLedger(oversized), /exceeds maxInputBytes/i);
+
+  // Symlink escaping repoRoot must be ignored by computeStartingPathHashes
+  const outsideFile = join(tempRepo, '..', `outside-${process.pid}-${Date.now()}.txt`);
+  await writeFile(outsideFile, 'outside secret', 'utf8');
+  t.after(() => rm(outsideFile, { force: true }));
+  const linkPath = join(tempRepo, 'cli', 'escape.mjs');
+  let symlinkCreated = false;
+  try {
+    await symlink(outsideFile, linkPath);
+    symlinkCreated = true;
+  } catch (err) {
+    void err;
+  }
+  if (symlinkCreated) {
+    const hashes = await computeStartingPathHashes(tempRepo, ['cli/main.mjs', 'cli/escape.mjs']);
+    assert.equal(typeof hashes['cli/main.mjs'], 'string');
+    assert.equal(hashes['cli/escape.mjs'], undefined);
+  }
 });

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path, { dirname, extname, join, resolve } from 'node:path';
@@ -157,16 +158,27 @@ export async function loadBundleFromDir(bundleDir) {
   }
 
   let coverageLedger = null;
-  if (ledgerExists) {
+  if (declaredLedger && ledgerExists) {
+    let actualSha256 = null;
     try {
       coverageLedger = await readJsonFileSafe(ledgerPath, {
         ...CONFIG_JSON_LIMITS,
         label: 'coverage-ledger.json',
+        onRawBuffer: (buf) => {
+          actualSha256 = createHash('sha256').update(buf).digest('hex');
+        },
       });
     } catch (err) {
       throw new ViewerBundleError(`Could not load coverage-ledger.json from ${root}: ${err.message}`);
     }
     assertValidCoverageLedger(coverageLedger, 'coverage-ledger.json');
+    if (
+      typeof declaredLedger === 'object' &&
+      typeof declaredLedger.sha256 === 'string' &&
+      declaredLedger.sha256 !== actualSha256
+    ) {
+      throw new ViewerBundleError(`coverage-ledger.json SHA-256 mismatch in ${root}`);
+    }
   }
 
   return {

@@ -187,3 +187,34 @@ test('detectCiPlatform, runCiInit, and kaira-audit ci init default to Forgejo, a
   assert.match(newForgejo, /--profile fast --format sarif,markdown,junit/);
   assert.match(newGithub, /--profile fast --format sarif,markdown,junit/);
 });
+
+test('renderJunitReport aligns failures with evaluated policy and excludes advisory findings unless failOnConfirmedLlm is enabled', () => {
+  const sample = makeSampleBundleObjects();
+  sample.sarifLog.runs.push({
+    tool: { driver: { name: 'kaira-audit/second-opinion', properties: { kaira: { adapterId: 'second-opinion' } } } },
+    invocations: [{ executionSuccessful: true, toolExecutionNotifications: [] }],
+    results: [
+      {
+        ruleId: 'llm/authz-gap',
+        level: 'warning',
+        message: { text: 'Advisory finding' },
+        locations: [{ physicalLocation: { artifactLocation: { uri: 'src/db.js' }, region: { startLine: 5 } } }],
+        properties: { kaira: { advisory: true, verdict: 'confirmed' } },
+      },
+    ],
+  });
+
+  // Under failOn='error' and failOnConfirmedLlm=false, only error (sql-injection) emits <failure>
+  const strictXml = renderJunitReport({
+    ...sample,
+    policy: { failOn: 'error', failOnConfirmedLlm: false },
+  });
+  assert.match(strictXml, /<testsuites[^>]*failures="1"/);
+
+  // Under failOnConfirmedLlm=true, confirmed advisory finding also emits <failure>
+  const llmFailXml = renderJunitReport({
+    ...sample,
+    policy: { failOn: 'error', failOnConfirmedLlm: true },
+  });
+  assert.match(llmFailXml, /<testsuites[^>]*failures="2"/);
+});

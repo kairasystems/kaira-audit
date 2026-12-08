@@ -7,7 +7,7 @@ import { extractAssignmentLhs, isSecretExemptPath, redactFinding } from '../reda
 import { isBinaryBuffer } from './shared.mjs';
 
 const EMAIL_RE = /\b([A-Za-z0-9._%+-]{1,64})@([A-Za-z0-9.-]+\.[A-Za-z]{2,24})\b/g;
-const IBAN_RE = /\b([A-Z]{2}\d{2}[A-Z0-9]{11,30})\b/g;
+const IBAN_RE = /\b([A-Z]{2}\d{2}(?:[ \t]?[A-Z0-9]{4}){2,7}(?:[ \t]?[A-Z0-9]{1,4})?)\b/g;
 const SSN_RE = /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g;
 const CARD_RE = /\b(?:4\d{12}(?:\d{3})?|5[1-5]\d{14}|3[47]\d{13}|6(?:011|5\d{2})\d{12})\b|\b(?:\d{4}[ -]){3}\d{1,7}\b/g;
 

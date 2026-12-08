@@ -14,10 +14,26 @@ export function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
+const LEVEL_RANK = { error: 3, warning: 2, note: 1 };
+
+function isPolicyFailureResult(res, level, policy) {
+  const kairaProps = res?.properties?.kaira;
+  const isAdvisory = Boolean(kairaProps?.advisory);
+  if (isAdvisory) {
+    return Boolean(policy?.failOnConfirmedLlm && kairaProps?.verdict === 'confirmed');
+  }
+  if (!policy || !policy.failOn) {
+    return level === 'error' || level === 'warning';
+  }
+  const failOn = String(policy.failOn).toLowerCase();
+  if (failOn === 'none') return false;
+  return (LEVEL_RANK[level] || 0) >= (LEVEL_RANK[failOn] || LEVEL_RANK.error);
+}
+
 /**
  * Renders a JUnit XML report exclusively from post-redaction SARIF and Manifest objects.
  */
-export function renderJunitReport({ sarifLog, manifest } = {}) {
+export function renderJunitReport({ sarifLog, manifest, policy = null } = {}) {
   assertSecretSafePayload({ sarifLog, manifest }, 'junit.xml input');
 
   const runs = Array.isArray(sarifLog?.runs) ? sarifLog.runs : [];
@@ -70,7 +86,7 @@ export function renderJunitReport({ sarifLog, manifest } = {}) {
         cases.push(
           `    <testcase classname="${escapeXml(adapterId)}" name="${escapeXml(caseName)}">\n      <skipped message="${escapeXml(reason)}" />\n    </testcase>`
         );
-      } else if (level === 'error' || level === 'warning') {
+      } else if (isPolicyFailureResult(res, level, policy)) {
         suiteFailures += 1;
         cases.push(
           `    <testcase classname="${escapeXml(adapterId)}" name="${escapeXml(caseName)}">\n      <failure message="${escapeXml(msg)}" type="${escapeXml(level)}">${escapeXml(msg)}</failure>\n    </testcase>`

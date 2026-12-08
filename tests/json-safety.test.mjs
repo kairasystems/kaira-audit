@@ -218,4 +218,14 @@ test('config, ratchet, bundle, viewer, and adapter boundaries enforce json-safet
     () => parseAdapterJson('['.repeat(66) + '1' + ']'.repeat(66), 'semgrep', 'object'),
     (err) => /maxDepth/i.test(err.message)
   );
+
+  // 6. Malformed JSON diagnostics must never disclose raw input content
+  const sentinel = 'SECRET_SENTINEL_DO_NOT_DISCLOSE';
+  assert.throws(
+    () => parseJsonSafe(`{bad_${sentinel}: 1}`, { label: 'secret-config.json' }),
+    (err) =>
+      err instanceof JsonSafetyError &&
+      err.message.includes('secret-config.json') &&
+      !err.message.includes(sentinel)
+  );
 });

@@ -20,6 +20,7 @@ import {
   scanHygieneCompliance,
   selectAdapters,
 } from '../src/engine/index.mjs';
+import { scrubPiiString } from '../src/engine/adapters/hygiene-compliance.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..');
@@ -254,4 +255,15 @@ test('scanHygieneCompliance validates Cargo.toml/pyproject.toml SPDX and flags L
     { path: 'LICENSE', content: 'MIT License\nPermission is hereby granted, free of charge, to any person...\n' },
   ]);
   assert.equal(matchingFindings.length, 0);
+});
+
+test('grouped IBAN with spaces is detected by scanHygieneCompliance and scrubbed by scrubPiiString', () => {
+  const groupedIban = ['DE89', '3704', '0044', '0532', '0130', '00'].join(' ');
+  const findings = scanHygieneCompliance([
+    { path: 'src/payout.js', content: `export const acct = "${groupedIban}";\n` },
+  ]);
+  assert.ok(findings.some((f) => f.ruleId === 'pii/iban'));
+  const scrubbed = scrubPiiString(`iban=${groupedIban}`);
+  assert.equal(scrubbed.includes('3704'), false);
+  assert.equal(scrubbed.includes('[REDACTED:pii/iban]'), true);
 });

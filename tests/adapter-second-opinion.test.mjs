@@ -2061,6 +2061,22 @@ test('round-4 spec fix: Hunter and Verifier pass explicit --effort (Verifier dee
     assert.ok(verifierEffortIdx >= 0, 'Verifier args must include --effort');
     assert.equal(calls[1][calls[1].indexOf('--preset') + 1], 'deep');
     assert.equal(calls[1][verifierEffortIdx + 1], 'medium');
+
+    // Cross-family check: buildVerifierPacket honors preset byte cap even on oversized claims
+    const pktTiny = buildVerifierPacket({
+      repoRoot: repoDir,
+      candidates: [
+        {
+          candidateId: 'cand-1',
+          ruleId: 'llm/logic-bug',
+          file: 'src/app.mjs',
+          line: 1,
+          message: 'X'.repeat(20000),
+        },
+      ],
+      verifierPreset: 'claude',
+    });
+    assert.ok(pktTiny.bytes <= 12 * 1024, `expected <= 12 KiB, got ${pktTiny.bytes}`);
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(cacheDir, { recursive: true, force: true });

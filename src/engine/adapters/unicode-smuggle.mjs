@@ -1,4 +1,4 @@
-import { isAscii } from 'node:buffer';
+import * as nodeBuffer from 'node:buffer';
 import fs from 'node:fs/promises';
 import { collectRepoFiles } from '../fs/collect.mjs';
 import { isOversized } from '../graph/parsers.mjs';
@@ -143,6 +143,14 @@ export function scanUnicodeSmuggling(files = []) {
   return findings;
 }
 
+function isAsciiBuffer(buf) {
+  if (typeof nodeBuffer.isAscii === 'function') return nodeBuffer.isAscii(buf);
+  for (let i = 0; i < buf.length; i += 1) {
+    if (buf[i] > 0x7f) return false;
+  }
+  return true;
+}
+
 export const unicodeSmuggleAdapter = {
   id: 'unicode-smuggle',
   kind: 'builtin',
@@ -169,7 +177,7 @@ export const unicodeSmuggleAdapter = {
           void err;
           return null;
         }
-        if (typeof isAscii === 'function' && isAscii(buf)) return null;
+        if (isAsciiBuffer(buf)) return null;
         if (isBinaryBuffer(buf)) return null;
         return { path: entry.path, content: buf.toString('utf8') };
       })

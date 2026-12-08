@@ -280,3 +280,41 @@ test('index.html KAIRA_UI_HELPERS and Coverage panel markup handle v2 coverage l
     assert.ok(html.includes(token), `index.html must include ${token}`);
   }
 });
+
+test('loadBundleFromDir ignores undeclared coverage-ledger.json and rejects SHA-256 mismatch', async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'kaira-viewer-sha-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+
+  const sarifLog = buildSarifLog({ toolVersion: '0.1.0', runs: [] });
+  const graph = { files: [{ path: 'src/a.js', content: null }], connections: [], cycles: [], stats: { files: 1 } };
+  const ledger = makeSampleLedger();
+
+  // 1. Stale undeclared coverage-ledger.json next to v1 bundle is ignored
+  const staleDir = join(scratch, 'stale-v1');
+  await writeAuditBundle(staleDir, {
+    sarifLog,
+    graph,
+    manifestMeta: { repo: 'stale-v1', profile: 'fast', toolVersion: '0.1.0' },
+  });
+  await writeFile(join(staleDir, 'coverage-ledger.json'), JSON.stringify(ledger, null, 2), 'utf8');
+  const loadedStale = await loadBundleFromDir(staleDir);
+  assert.equal(loadedStale.coverageLedger, null);
+
+  // 2. Valid schema/secret-safe ledger whose SHA-256 differs from manifest throws ViewerBundleError
+  const tamperedDir = join(scratch, 'tampered-sha');
+  await writeAuditBundle(tamperedDir, {
+    sarifLog,
+    graph,
+    coverageLedger: ledger,
+    manifestMeta: { repo: 'tampered-sha', profile: 'fast', toolVersion: '0.1.0' },
+  });
+  const alteredLedger = {
+    ...ledger,
+    units: [{ ...ledger.units[0], note: 'Substituted harmless note.' }, ...ledger.units.slice(1)],
+  };
+  await writeFile(join(tamperedDir, 'coverage-ledger.json'), JSON.stringify(alteredLedger, null, 2), 'utf8');
+  await assert.rejects(
+    loadBundleFromDir(tamperedDir),
+    (err) => err instanceof ViewerBundleError && /SHA-256 mismatch/i.test(err.message)
+  );
+});

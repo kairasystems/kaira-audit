@@ -59,6 +59,7 @@ export function renderWorkflowYaml({ platform = 'forgejo', profile = 'fast' } = 
     '        with:',
     "          node-version: '20'",
     '',
+    '      # Prerequisite: ensure kaira-audit CLI is provisioned on PATH (or via internal registry/release artifact)',
     '      - name: Verify Kaira Audit runtime',
     '        run: kaira-audit doctor',
     '',

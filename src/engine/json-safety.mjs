@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { open as openFile } from 'node:fs/promises';
 
 const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/u;
 const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|CLOCK\$|COM[1-9]|LPT[1-9])$/i;
@@ -296,32 +296,80 @@ export function parseJsonSafe(input, options = {}) {
   try {
     return JSON.parse(text);
   } catch (err) {
-    throw new JsonSafetyError(`Invalid JSON in ${limits.label}: ${err.message}`);
+    const posMatch = /\bposition\s+(\d+)\b/i.exec(String(err?.message || ''));
+    const posSuffix = posMatch ? ` at position ${posMatch[1]}` : '';
+    throw new JsonSafetyError(`Invalid JSON in ${limits.label}${posSuffix}`);
   }
 }
 
 /**
- * Reads and safely parses a JSON file asynchronously after checking stat size bounds.
+ * Reads and safely parses a JSON file asynchronously using a single open handle with bounded read size.
  */
 export async function readJsonFileSafe(filePath, options = {}) {
   const limits = resolveLimits({ label: options.label || filePath, ...options });
-  const st = await stat(filePath);
-  if (st.size > limits.maxInputBytes) {
-    throw new JsonSafetyError(`${limits.label} exceeds maxInputBytes (${st.size} > ${limits.maxInputBytes})`);
+  const fh = await openFile(filePath, 'r');
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) {
+      throw new JsonSafetyError(`${limits.label} is not a regular file`);
+    }
+    if (st.size > limits.maxInputBytes) {
+      throw new JsonSafetyError(`${limits.label} exceeds maxInputBytes (${st.size} > ${limits.maxInputBytes})`);
+    }
+    const maxRead = limits.maxInputBytes + 1;
+    const chunks = [];
+    let total = 0;
+    const chunkBuf = Buffer.allocUnsafe(Math.min(65536, maxRead));
+    while (total < maxRead) {
+      const { bytesRead } = await fh.read(chunkBuf, 0, Math.min(chunkBuf.length, maxRead - total), null);
+      if (bytesRead <= 0) break;
+      chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
+      total += bytesRead;
+    }
+    if (total > limits.maxInputBytes) {
+      throw new JsonSafetyError(`${limits.label} exceeds maxInputBytes (${total} > ${limits.maxInputBytes})`);
+    }
+    const rawBuf = Buffer.concat(chunks, total);
+    const parsed = parseJsonSafe(rawBuf, limits);
+    if (typeof options.onRawBuffer === 'function') options.onRawBuffer(rawBuf);
+    return parsed;
+  } finally {
+    await fh.close();
   }
-  const buf = await readFile(filePath);
-  return parseJsonSafe(buf, limits);
 }
 
 /**
- * Reads and safely parses a JSON file synchronously after checking stat size bounds.
+ * Reads and safely parses a JSON file synchronously using a single open descriptor with bounded read size.
  */
 export function readJsonFileSafeSync(filePath, options = {}) {
   const limits = resolveLimits({ label: options.label || filePath, ...options });
-  const st = fs.statSync(filePath);
-  if (st.size > limits.maxInputBytes) {
-    throw new JsonSafetyError(`${limits.label} exceeds maxInputBytes (${st.size} > ${limits.maxInputBytes})`);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      throw new JsonSafetyError(`${limits.label} is not a regular file`);
+    }
+    if (st.size > limits.maxInputBytes) {
+      throw new JsonSafetyError(`${limits.label} exceeds maxInputBytes (${st.size} > ${limits.maxInputBytes})`);
+    }
+    const maxRead = limits.maxInputBytes + 1;
+    const chunks = [];
+    let total = 0;
+    const chunkBuf = Buffer.allocUnsafe(Math.min(65536, maxRead));
+    while (total < maxRead) {
+      const bytesRead = fs.readSync(fd, chunkBuf, 0, Math.min(chunkBuf.length, maxRead - total), null);
+      if (bytesRead <= 0) break;
+      chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
+      total += bytesRead;
+    }
+    if (total > limits.maxInputBytes) {
+      throw new JsonSafetyError(`${limits.label} exceeds maxInputBytes (${total} > ${limits.maxInputBytes})`);
+    }
+    const rawBuf = Buffer.concat(chunks, total);
+    const parsed = parseJsonSafe(rawBuf, limits);
+    if (typeof options.onRawBuffer === 'function') options.onRawBuffer(rawBuf);
+    return parsed;
+  } finally {
+    fs.closeSync(fd);
   }
-  const buf = fs.readFileSync(filePath);
-  return parseJsonSafe(buf, limits);
 }

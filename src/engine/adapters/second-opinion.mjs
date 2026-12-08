@@ -686,6 +686,29 @@ function mergeLineRanges(intervals) {
  * Builds the scrubbed Stage 2 Verifier packet containing ONLY candidate claims/traces
  * (never Hunter rationale) and bounded +/-sliceRadius source slices.
  */
+function extractTransmittedLineRanges(bodyText) {
+  const nums = [];
+  for (const line of String(bodyText || '').split(/\r?\n/)) {
+    const m = /^L(\d+):/.exec(line);
+    if (m) nums.push(Number(m[1]));
+  }
+  if (nums.length === 0) return [];
+  const ranges = [];
+  let start = nums[0];
+  let end = nums[0];
+  for (let i = 1; i < nums.length; i += 1) {
+    if (nums[i] === end + 1) {
+      end = nums[i];
+    } else {
+      ranges.push([start, end]);
+      start = nums[i];
+      end = nums[i];
+    }
+  }
+  ranges.push([start, end]);
+  return ranges;
+}
+
 export function buildVerifierPacket({
   repoRoot,
   candidates = [],
@@ -716,7 +739,10 @@ export function buildVerifierPacket({
     ...(c.suggestedFix ? { suggestedFix: c.suggestedFix } : {}),
   }));
 
-  const claimsBlock = scrubPiiString(`# Candidate Claims\n${JSON.stringify(scrubDeep(claimsPayload))}\n\n`);
+  let claimsBlock = scrubPiiString(`# Candidate Claims\n${JSON.stringify(scrubDeep(claimsPayload))}\n\n`);
+  if (Buffer.byteLength(claimsBlock, 'utf8') > maxBytes) {
+    claimsBlock = truncateUtf8Safe(claimsBlock, maxBytes, '');
+  }
   const chunks = [claimsBlock];
   let usedBytes = Buffer.byteLength(claimsBlock, 'utf8');
 
@@ -762,10 +788,12 @@ export function buildVerifierPacket({
 
     const remaining = maxBytes - usedBytes - overhead;
     const body = truncateUtf8Safe(bodyRaw, remaining, '');
+    const transmittedRanges = extractTransmittedLineRanges(body);
+    if (transmittedRanges.length === 0) continue;
     const block = `${fileHeader}${body}${fileFooter}`;
     chunks.push(block);
     usedBytes += Buffer.byteLength(block, 'utf8');
-    slicedFiles.set(relPath, { lineCount: totalLines, ranges: windows });
+    slicedFiles.set(relPath, { lineCount: totalLines, ranges: transmittedRanges });
     if (usedBytes >= maxBytes) break;
   }
 
@@ -990,7 +1018,7 @@ function applyVerdictToCandidate(candidate, verdictEntry, llmMeta) {
         file: candidate.file,
         line: candidate.line,
         ...(candidate.attackClass ? { attackClass: candidate.attackClass } : {}),
-        reason: scrubString(verdictEntry.reason || 'Rejected by independent verifier.'),
+        reason: scrubPiiString(scrubString(verdictEntry.reason || 'Rejected by independent verifier.')),
       },
     };
   }

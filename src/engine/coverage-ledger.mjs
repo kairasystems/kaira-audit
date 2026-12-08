@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
+import { scrubPiiString } from './adapters/hygiene-compliance.mjs';
 import {
   ATTACK_PACKS,
   CLIENT_PATH_RE,
@@ -44,6 +45,14 @@ export async function hashFileSha256(absPath) {
  */
 export async function computeStartingPathHashes(repoRoot, paths = []) {
   const root = resolve(repoRoot || process.cwd());
+  let realRoot;
+  try {
+    realRoot = await fs.realpath(root);
+  } catch (err) {
+    void err;
+    return {};
+  }
+  const realRootPrefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
   const uniqueSorted = Array.from(
     new Set((paths || []).map(normalizePosixPath).filter(isSafeRepoPath))
   ).sort((a, b) => a.localeCompare(b));
@@ -53,9 +62,11 @@ export async function computeStartingPathHashes(repoRoot, paths = []) {
     const absPath = resolve(root, relPath);
     if (!absPath.startsWith(root)) continue;
     try {
-      const st = await fs.stat(absPath);
+      const realFile = await fs.realpath(absPath);
+      if (realFile !== realRoot && !realFile.startsWith(realRootPrefix)) continue;
+      const st = await fs.stat(realFile);
       if (!st.isFile()) continue;
-      out[relPath] = await hashFileSha256(absPath);
+      out[relPath] = await hashFileSha256(realFile);
     } catch (err) {
       void err;
     }
@@ -381,7 +392,7 @@ export async function buildCoverageLedger(context = {}) {
         file,
         line: Number.isInteger(rc.line) && rc.line > 0 ? rc.line : 1,
         ...(rc.attackClass ? { attackClass: rc.attackClass } : {}),
-        reason: scrubString(String(rc.reason || 'Rejected by independent verifier.')),
+        reason: scrubPiiString(scrubString(String(rc.reason || 'Rejected by independent verifier.'))),
       };
     })
     .filter(Boolean);
