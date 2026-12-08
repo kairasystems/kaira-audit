@@ -6,7 +6,7 @@ Deterministic, secret-safe graph-backed SARIF audit workbench CLI and read-only 
 - Domain terms & invariants: `GLOSSARY.md`
 - Quality bar & enforced checks: `CONSTRAINTS.md`
 - Architecture decisions: `docs/adr/`
-- Implementation roadmap: `docs/maps/kaira-audit.md`
+- Implementation roadmaps: `docs/maps/kaira-audit.md` (v1), `docs/maps/kaira-audit-v2.md` (v2)
 
 ## Standing Invariants
 - Zero runtime `dependencies` in `package.json`; Node `>=18` ESM only.
