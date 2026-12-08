@@ -165,6 +165,10 @@ export function redactFinding(finding) {
     delete clean.fixes;
     delete clean.relatedLocations;
     delete clean.rawMatch;
+    delete clean.trace;
+    delete clean.conditions;
+    delete clean.validationBlocker;
+    delete clean.remediation;
     return clean;
   }
 
@@ -179,6 +183,12 @@ export function redactFinding(finding) {
     ...finding,
     message: scrubString(finding.message || ''),
     snippet,
+    ...(Array.isArray(finding.trace) ? { trace: scrubDeep(finding.trace) } : {}),
+    ...(Array.isArray(finding.conditions) ? { conditions: scrubDeep(finding.conditions) } : {}),
+    ...(finding.validationBlocker ? { validationBlocker: scrubDeep(finding.validationBlocker) } : {}),
+    ...(finding.remediation !== undefined ? { remediation: scrubString(String(finding.remediation)) } : {}),
+    ...(finding.crossedBoundary !== undefined ? { crossedBoundary: scrubString(String(finding.crossedBoundary)) } : {}),
+    ...(finding.impactedPrincipal !== undefined ? { impactedPrincipal: scrubString(String(finding.impactedPrincipal)) } : {}),
   };
 }
 

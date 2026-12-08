@@ -57,6 +57,7 @@ export function formatHelp(command = null) {
       '  --cache-dir <dir>                    Override LLM advisory cache directory',
       '  --no-cache                           Bypass LLM advisory cache',
       '  --llm-dry-run                        Build scrubbed LLM packet without invoking model',
+      '  --fail-on-confirmed-llm              Exit 1 on unsuppressed confirmed LLM findings',
       '  --json                               Emit machine-readable JSON summary',
     ].join('\n');
   }
@@ -123,6 +124,7 @@ function parseScanArgs(rest) {
     cacheDir: null,
     noCache: false,
     llmDryRun: false,
+    failOnConfirmedLlm: false,
     json: false,
   };
   let positionalSeen = false;
@@ -134,6 +136,7 @@ function parseScanArgs(rest) {
     else if (tok === '--all-refs') opts.allRefs = true;
     else if (tok === '--no-cache') opts.noCache = true;
     else if (tok === '--llm-dry-run') opts.llmDryRun = true;
+    else if (tok === '--fail-on-confirmed-llm') opts.failOnConfirmedLlm = true;
     else if (
       [
         '--profile',
@@ -335,6 +338,12 @@ function formatScanSummary(result) {
       `  llm-dry:  scope=${m.scopeMode}, bytes=${m.packetBytes}, files=${m.sentFileCount}, cache=${m.cacheHit ? 'hit' : 'miss'}`
     );
   }
+  if (!result.llmDryRun && result.llmMeta && result.llmMeta.verdicts) {
+    const v = result.llmMeta.verdicts;
+    lines.push(
+      `  llm:      confirmed=${v.confirmed}, needs_validation=${v.needs_validation}, rejected=${v.rejected}, calls=${result.llmMeta.callsUsed || 0}/${result.llmMeta.maxCalls || 3}`
+    );
+  }
   if (result.baselineUpdated) {
     lines.push('  baseline: updated (ratchet-down applied)');
   }
@@ -390,6 +399,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         llmCacheDir: parsed.cacheDir || undefined,
         noCache: parsed.noCache,
         llmDryRun: parsed.llmDryRun,
+        failOnConfirmedLlm: parsed.failOnConfirmedLlm,
         toolVersion: CLI_VERSION,
       });
       if (parsed.json) {

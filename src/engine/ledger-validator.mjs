@@ -180,6 +180,22 @@ function validateUnit(unit, index, seenCoverageIds, counts, errors) {
   if (unit.note !== undefined && unit.note !== null && typeof unit.note !== 'string') {
     errors.push(`${prefix}.note must be a string or null`);
   }
+
+  if (unit.llmVerdicts !== undefined) {
+    validateVerdictCounts(unit.llmVerdicts, `${prefix}.llmVerdicts`, errors);
+  }
+}
+
+function validateVerdictCounts(obj, label, errors) {
+  if (!isPlainObject(obj)) {
+    errors.push(`${label} must be an object`);
+    return;
+  }
+  for (const key of ['confirmed', 'needs_validation', 'rejected']) {
+    if (!Number.isInteger(obj[key]) || obj[key] < 0) {
+      errors.push(`${label}.${key} must be a non-negative integer`);
+    }
+  }
 }
 
 /**
@@ -257,6 +273,39 @@ export function validateCoverageLedger(ledger) {
     for (const status of COVERAGE_STATUSES) {
       if (ledger.summary[status] !== counts[status]) {
         errors.push(`summary.${status} (${ledger.summary[status]}) must equal ${counts[status]}`);
+      }
+    }
+  }
+
+  if (ledger.llmVerdicts !== undefined) {
+    validateVerdictCounts(ledger.llmVerdicts, 'llmVerdicts', errors);
+    if (isPlainObject(ledger.llmVerdicts) && ledger.llmVerdicts.rejectedCandidates !== undefined) {
+      if (!Array.isArray(ledger.llmVerdicts.rejectedCandidates)) {
+        errors.push('llmVerdicts.rejectedCandidates must be an array');
+      } else {
+        for (let i = 0; i < ledger.llmVerdicts.rejectedCandidates.length; i += 1) {
+          const rc = ledger.llmVerdicts.rejectedCandidates[i];
+          const rcPrefix = `llmVerdicts.rejectedCandidates[${i}]`;
+          if (!isPlainObject(rc)) {
+            errors.push(`${rcPrefix} must be an object`);
+            continue;
+          }
+          if (typeof rc.ruleId !== 'string' || !rc.ruleId) {
+            errors.push(`${rcPrefix}.ruleId must be a non-empty string`);
+          }
+          if (!isValidPosixRepoRelativePath(rc.file)) {
+            errors.push(`${rcPrefix}.file "${rc.file}" must be a safe POSIX repo-relative path`);
+          }
+          if (!Number.isInteger(rc.line) || rc.line < 1) {
+            errors.push(`${rcPrefix}.line must be a positive integer`);
+          }
+          if (rc.attackClass !== undefined && !ATTACK_PACK_SET.has(rc.attackClass)) {
+            errors.push(`${rcPrefix}.attackClass "${rc.attackClass}" is not a canonical attack pack`);
+          }
+          if (typeof rc.reason !== 'string') {
+            errors.push(`${rcPrefix}.reason must be a string`);
+          }
+        }
       }
     }
   }

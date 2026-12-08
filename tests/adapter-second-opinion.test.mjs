@@ -312,6 +312,26 @@ test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hit
       assert.ok(args.includes('--max-bytes'));
       assert.ok(args.includes('--timeout'));
 
+      const pf = args[args.indexOf('--prompt-file') + 1];
+      const promptText = fs.readFileSync(pf, 'utf8');
+      if (promptText.includes('"verdicts"')) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            schemaVersion: 2,
+            verdicts: [
+              {
+                candidateId: 'cand-1',
+                verdict: 'confirmed',
+                confidence: 'high',
+                remediation: 'Verify user role in addition to user.id.',
+              },
+            ],
+          }),
+          stderr: '',
+        };
+      }
+
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -332,7 +352,7 @@ test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hit
 
     const files = [{ path: 'src/auth.mjs', loc: 3, riskScore: 70 }];
 
-    // 1. First run -> invokes commandRunner and caches
+    // 1. First run -> invokes commandRunner (Hunter + Verifier) and caches
     const res1 = await runSecondOpinionAdapter({
       repoRoot: repoDir,
       files,
@@ -345,7 +365,7 @@ test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hit
     assert.equal(res1.findings.length, 1);
     assert.equal(res1.findings[0].advisory, true);
     assert.equal(res1.findings[0].level, 'warning');
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
 
     // 2. Second run -> cache hit, commandRunner NOT called again
     const res2 = await runSecondOpinionAdapter({
@@ -359,9 +379,9 @@ test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hit
     assert.equal(res2.status, 'ok');
     assert.equal(res2.cached, true);
     assert.equal(res2.findings.length, 1);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
 
-    // 3. noCache: true -> bypasses cache, calls commandRunner again
+    // 3. noCache: true -> bypasses cache, calls commandRunner again (Hunter + Verifier)
     const res3 = await runSecondOpinionAdapter({
       repoRoot: repoDir,
       files,
@@ -372,7 +392,7 @@ test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hit
       commandRunner: mockRunner,
     });
     assert.equal(res3.status, 'ok');
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 4);
 
     // 4. dryRun: true -> zero-quota preview without calling commandRunner
     const resDry = await runSecondOpinionAdapter({
@@ -386,7 +406,7 @@ test('second-opinion: runSecondOpinionAdapter enforces isolated argv, caches hit
     });
     assert.equal(resDry.status, 'ok');
     assert.equal(resDry.dryRun, true);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 4);
 
     // 5. Parse error -> warning degradation without caching
     const resErr = await runSecondOpinionAdapter({
@@ -467,6 +487,7 @@ test('config: loadRepoConfig accepts declarative llm block and rejects llm.bin a
   }
 });
 
+
 test('ratchet: expired waiver on advisory finding does not fail CI', () => {
   const policy = evaluatePolicy(
     [
@@ -502,24 +523,45 @@ test('runner: profile=llm preserves advisory SARIF metadata, exits 0 under failO
       'utf8'
     );
 
-    const mockLlmRunner = async () => ({
-      status: 0,
-      stdout: JSON.stringify({
-        findings: [
-          {
-            ruleId: 'llm/authz-gap',
-            file: 'src/auth.mjs',
-            line: 2,
-            level: 'error',
-            confidence: 'high',
-            message: 'Check user role before granting access.',
-            rationale: 'Truthy user object alone is insufficient.',
-            suggestedFix: 'Verify user.role === "admin".',
-          },
-        ],
-      }),
-      stderr: '',
-    });
+    const mockLlmRunner = async (_cmd, args) => {
+      const pf = args[args.indexOf('--prompt-file') + 1];
+      const promptText = fs.readFileSync(pf, 'utf8');
+      if (promptText.includes('"verdicts"')) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            schemaVersion: 2,
+            verdicts: [
+              {
+                candidateId: 'cand-1',
+                verdict: 'confirmed',
+                confidence: 'high',
+                remediation: 'Verify user.role === "admin".',
+              },
+            ],
+          }),
+          stderr: '',
+        };
+      }
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          findings: [
+            {
+              ruleId: 'llm/authz-gap',
+              file: 'src/auth.mjs',
+              line: 2,
+              level: 'error',
+              confidence: 'high',
+              message: 'Check user role before granting access.',
+              rationale: 'Truthy user object alone is insufficient.',
+              suggestedFix: 'Verify user.role === "admin".',
+            },
+          ],
+        }),
+        stderr: '',
+      };
+    };
 
     const result = await runAudit({
       repoRoot: repoDir,
@@ -655,6 +697,7 @@ test('review-remediation: collectRepoFiles compiles raw string excludes and scan
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
 
 test('review-remediation: in_head=false forces blastScore=0, redaction guards codeFlows/relatedLocations, Python ignores strings, CLI validates flags', () => {
   const scored = scoreFinding(
@@ -820,6 +863,7 @@ test('review-round2: floor-guard warns on invalid explicit --base, CLI honors .k
   }
 });
 
+
 import { selectAdapters } from '../src/engine/runner.mjs';
 import { analyzeFiles } from '../src/engine/graph/analyzer.mjs';
 import { astGrepAdapter } from '../src/engine/adapters/ast-grep.mjs';
@@ -863,6 +907,7 @@ test('review-round3: selectAdapters blocks repo skip from bypassing CLI --requir
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
 
 test('review-round3: Python parent relative imports resolve, malformed adapter JSON throws, and expiredWaiver serializes to SARIF', async () => {
   const analysis = await analyzeFiles([
@@ -959,7 +1004,25 @@ test('review-round4: second-opinion reserves prompt-template bytes within 12 KiB
 
     const runner = async (_cmd, args) => {
       const pf = args[args.indexOf('--prompt-file') + 1];
-      capturedPromptBytes = Buffer.byteLength(fs.readFileSync(pf, 'utf8'), 'utf8');
+      const promptText = fs.readFileSync(pf, 'utf8');
+      if (promptText.includes('"verdicts"')) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            schemaVersion: 2,
+            verdicts: [
+              {
+                candidateId: 'cand-1',
+                verdict: 'confirmed',
+                confidence: 'high',
+                remediation: 'Check boundary.',
+              },
+            ],
+          }),
+          stderr: '',
+        };
+      }
+      capturedPromptBytes = Buffer.byteLength(promptText, 'utf8');
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -1106,5 +1169,716 @@ test('review-round5: truncated files record included line bounds and diffHunksBy
     assert.equal(groundedHunk.findings[1].line, 1);
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+import {
+  ATTACK_PACK_IDS,
+  ATTACK_PACK_CHECKLISTS,
+  buildArchetypeAttackChecklist,
+} from '../src/engine/index.mjs';
+
+test('v2.3 slice 1: ATTACK_PACK_CHECKLISTS covers all 8 packs and buildArchetypeAttackChecklist routes by archetype and surfaceCues', () => {
+  assert.equal(Object.keys(ATTACK_PACK_CHECKLISTS).length, 8);
+  for (const id of ATTACK_PACK_IDS) {
+    const entry = ATTACK_PACK_CHECKLISTS[id];
+    assert.ok(entry, `missing checklist for ${id}`);
+    assert.equal(entry.id, id);
+    assert.ok(typeof entry.focus === 'string' && entry.focus.length > 0);
+    assert.ok(Array.isArray(entry.preferredRules) && entry.preferredRules.length > 0);
+    assert.ok(Array.isArray(entry.checks) && entry.checks.length >= 3);
+  }
+
+  const cliOnly = buildArchetypeAttackChecklist({
+    archetypes: ['cli'],
+    surfaceCues: [],
+    files: ['cli/tool.mjs'],
+    maxBytes: 1400,
+  });
+  assert.ok(cliOnly.packIds.includes('DESKTOP-MOBILE-AND-LOCAL-IPC'));
+  assert.equal(cliOnly.packIds.includes('CLIENT-SIDE'), false);
+  assert.equal(cliOnly.packIds.includes('WEB-PROTOCOL-AND-AUTH'), false);
+  assert.ok(cliOnly.promptSection.includes('DESKTOP-MOBILE-AND-LOCAL-IPC'));
+  assert.equal(cliOnly.promptSection.includes('CLIENT-SIDE'), false);
+  assert.ok(Buffer.byteLength(cliOnly.promptSection, 'utf8') <= 1400);
+
+  const aiRouted = buildArchetypeAttackChecklist({
+    archetypes: { archetypes: ['cli'] },
+    surfaceCues: ['ai-agent'],
+    files: ['cli/tool.mjs'],
+    maxBytes: 600,
+  });
+  assert.ok(aiRouted.packIds.includes('AI-AND-LLM'));
+  assert.ok(Buffer.byteLength(aiRouted.promptSection, 'utf8') <= 600);
+});
+
+test('v2.3 slice 2: computeLlmCacheKey separates hunter and verifier stages and loadRepoConfig validates v2.3 llm fields', async () => {
+  const hunterKey = computeLlmCacheKey({
+    stage: 'hunter',
+    preset: 'diff',
+    model: 'gpt-6.2-sol',
+    effort: 'medium',
+    minConfidence: 'medium',
+    promptTemplateHash: 'tmpl-v2',
+    contextPacketHash: 'ctx-same',
+  });
+  const verifierKey = computeLlmCacheKey({
+    stage: 'verifier',
+    preset: 'diff',
+    model: 'gpt-6.2-sol',
+    effort: 'medium',
+    minConfidence: 'medium',
+    promptTemplateHash: 'tmpl-v2',
+    contextPacketHash: 'ctx-same',
+  });
+  assert.notEqual(hunterKey, verifierKey, 'hunter and verifier cache keys must never collide');
+
+  const dir = makeTempDir('kaira-v23-cfg-');
+  try {
+    fs.writeFileSync(
+      path.join(dir, '.kaira-audit.json'),
+      JSON.stringify({
+        llm: {
+          preset: 'diff',
+          verifierPreset: 'deep',
+          maxCalls: 3,
+          failOnConfirmed: true,
+        },
+      }),
+      'utf8'
+    );
+    const ok = await loadRepoConfig(dir);
+    assert.deepEqual(ok.llm, {
+      preset: 'diff',
+      verifierPreset: 'deep',
+      maxCalls: 3,
+      failOnConfirmed: true,
+    });
+
+    for (const badLlm of [
+      { maxCalls: 0 },
+      { maxCalls: 6 },
+      { maxCalls: 2.5 },
+      { verifierPreset: 'bogus-preset' },
+      { failOnConfirmed: 'yes' },
+      { verifierEffort: 'ultra' },
+    ]) {
+      fs.writeFileSync(path.join(dir, '.kaira-audit.json'), JSON.stringify({ llm: badLlm }), 'utf8');
+      await assert.rejects(
+        () => loadRepoConfig(dir),
+        (err) => err instanceof ConfigValidationError && err.exitCode === 2,
+        `expected rejection for ${JSON.stringify(badLlm)}`
+      );
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+import {
+  DEFAULT_MAX_LLM_CALLS,
+  MAX_LLM_CALLS_CEILING,
+  TRACE_STEP_KINDS,
+  CONDITION_KINDS,
+  VERIFICATION_VERDICTS,
+  buildVerifierPacket,
+  parseVerifierResponse,
+  invokeIsolatedSecondOpinion,
+} from '../src/engine/index.mjs';
+
+test('v2.3 slice 3: two-stage Hunter -> Independent Verifier enforces fresh context, archetype checklists, grounding gate, 3 verdicts, budget cap, per-stage cache, and leak guard', async () => {
+  assert.equal(DEFAULT_MAX_LLM_CALLS, 3);
+  assert.equal(MAX_LLM_CALLS_CEILING, 5);
+  assert.deepEqual(TRACE_STEP_KINDS, ['entrypoint', 'propagation', 'sink']);
+  assert.equal(CONDITION_KINDS.length, 9);
+  assert.deepEqual(VERIFICATION_VERDICTS, ['confirmed', 'needs_validation', 'rejected']);
+
+  const repoDir = makeTempDir('kaira-v23-s3-repo-');
+  const cacheDir = makeTempDir('kaira-v23-s3-cache-');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'cli'), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'cli', 'entry.mjs'),
+      'export function main(arg) {\n  return dispatch(arg);\n}\nfunction dispatch(x) { return x; }\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'sink.mjs'),
+      'export function runSink(input) {\n  return String(input);\n}\n',
+      'utf8'
+    );
+
+    const files = [
+      { path: 'cli/entry.mjs', blastScore: 90 },
+      { path: 'src/sink.mjs', blastScore: 80 },
+    ];
+
+    // 1. Grounding gate drops ungrounded trace steps and invalid condition kinds
+    const sent = new Map([
+      ['cli/entry.mjs', { lineCount: 4 }],
+      ['src/sink.mjs', { lineCount: 3 }],
+    ]);
+    const gated = parseAndGroundLlmResponse(
+      JSON.stringify({
+        findings: [
+          {
+            ruleId: 'llm/injection-or-boundary',
+            file: 'src/sink.mjs',
+            line: 2,
+            level: 'error',
+            confidence: 'high',
+            crossedBoundary: 'cli-to-sink',
+            impactedPrincipal: 'local-user',
+            message: 'Untrusted CLI argument flows to sink.',
+            rationale: 'HUNTER_SECRET_REASONING_SHOULD_NEVER_REACH_VERIFIER',
+            suggestedFix: 'Validate arg against allowlist.',
+            trace: [
+              { kind: 'entrypoint', file: 'cli/entry.mjs', line: 1, scope: 'main', description: 'CLI arg' },
+              { kind: 'propagation', file: 'src/missing.mjs', line: 5, scope: 'bad', description: 'Hallucinated file' },
+              { kind: 'propagation', file: 'cli/entry.mjs', line: 999, scope: 'oob', description: 'Out of range line' },
+              { kind: 'sink', file: 'src/sink.mjs', line: 2, scope: 'runSink', description: 'Sink reached' },
+            ],
+            conditions: [
+              { kind: 'user_interaction', description: 'User passes CLI argument.' },
+              { kind: 'invented_condition', description: 'Should be dropped.' },
+            ],
+          },
+        ],
+      }),
+      sent
+    );
+    assert.equal(gated.ok, true);
+    assert.equal(gated.findings.length, 1);
+    assert.equal(gated.findings[0].trace.length, 2, 'ungrounded trace steps must be dropped');
+    assert.equal(gated.findings[0].conditions.length, 1, 'invalid condition kinds must be dropped');
+
+    // 2. buildVerifierPacket omits Hunter rationale
+    const vPkt = buildVerifierPacket({
+      repoRoot: repoDir,
+      candidates: gated.findings,
+      verifierPreset: 'deep',
+    });
+    assert.equal(vPkt.text.includes('HUNTER_SECRET_REASONING_SHOULD_NEVER_REACH_VERIFIER'), false);
+    assert.ok(vPkt.text.includes('cli/entry.mjs'));
+    assert.ok(vPkt.text.includes('src/sink.mjs'));
+
+    // 3. Full two-stage Hunter -> Verifier with 3 verdicts (confirmed, needs_validation, rejected)
+    const stageCalls = [];
+    const twoStageRunner = async (_cmd, args) => {
+      const presetIdx = args.indexOf('--preset');
+      const cwdIdx = args.indexOf('--cwd');
+      const pfIdx = args.indexOf('--prompt-file');
+      const preset = args[presetIdx + 1];
+      const cwd = args[cwdIdx + 1];
+      const prompt = fs.readFileSync(args[pfIdx + 1], 'utf8');
+      stageCalls.push({ preset, cwd, prompt });
+
+      if (!prompt.includes('"verdicts"')) {
+        assert.ok(prompt.includes('DESKTOP-MOBILE-AND-LOCAL-IPC'), 'Hunter prompt must include CLI attack pack');
+        assert.equal(prompt.includes('CLIENT-SIDE:'), false, 'Hunter prompt must omit inapplicable CLIENT-SIDE pack');
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            findings: [
+              {
+                ruleId: 'llm/injection-or-boundary',
+                attackClass: 'DESKTOP-MOBILE-AND-LOCAL-IPC',
+                file: 'src/sink.mjs',
+                line: 2,
+                level: 'error',
+                confidence: 'high',
+                crossedBoundary: 'cli-to-sink',
+                impactedPrincipal: 'local-user',
+                message: 'Candidate 1 confirmed path.',
+                rationale: 'SECRET_HUNTER_TRANSCRIPT_1',
+                suggestedFix: 'Allowlist arg.',
+                trace: [
+                  { kind: 'entrypoint', file: 'cli/entry.mjs', line: 1, scope: 'main', description: 'Entry' },
+                  { kind: 'sink', file: 'src/sink.mjs', line: 2, scope: 'runSink', description: 'Sink' },
+                ],
+                conditions: [{ kind: 'user_interaction', description: 'CLI invocation.' }],
+              },
+              {
+                ruleId: 'llm/authz-gap',
+                attackClass: 'DATA-ISOLATION-AND-LIFECYCLE',
+                file: 'cli/entry.mjs',
+                line: 3,
+                level: 'error',
+                confidence: 'medium',
+                message: 'Candidate 2 needs external validation.',
+                rationale: 'SECRET_HUNTER_TRANSCRIPT_2',
+                suggestedFix: 'Check caller permissions.',
+              },
+              {
+                ruleId: 'llm/logic-bug',
+                attackClass: 'RESOURCE-EXHAUSTION-AND-AVAILABILITY',
+                file: 'cli/entry.mjs',
+                line: 4,
+                level: 'warning',
+                confidence: 'medium',
+                message: 'Candidate 3 false positive.',
+                rationale: 'SECRET_HUNTER_TRANSCRIPT_3',
+              },
+            ],
+          }),
+          stderr: '',
+        };
+      }
+
+      // Stage 2 Verifier must NOT receive Hunter rationale
+      assert.equal(prompt.includes('SECRET_HUNTER_TRANSCRIPT_1'), false);
+      assert.equal(prompt.includes('SECRET_HUNTER_TRANSCRIPT_2'), false);
+      assert.equal(prompt.includes('SECRET_HUNTER_TRANSCRIPT_3'), false);
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          schemaVersion: 2,
+          verdicts: [
+            {
+              candidateId: 'cand-1',
+              verdict: 'confirmed',
+              confidence: 'high',
+              remediation: 'Validate CLI input with strict allowlist.',
+              conditions: [{ kind: 'user_interaction', description: 'Local CLI caller.' }],
+            },
+            {
+              candidateId: 'cand-2',
+              verdict: 'needs_validation',
+              confidence: 'medium',
+              validationBlocker: {
+                missingFact: 'os_file_permissions_at_runtime',
+                verificationPlan: 'Check umask/permissions on target host.',
+              },
+            },
+            {
+              candidateId: 'cand-3',
+              verdict: 'rejected',
+              reason: 'Pure helper returns input without sink.',
+            },
+          ],
+        }),
+        stderr: '',
+      };
+    };
+
+    const res = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      archetypes: ['cli'],
+      preset: 'diff',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: twoStageRunner,
+    });
+
+    assert.equal(res.status, 'ok');
+    assert.equal(stageCalls.length, 2);
+    assert.equal(stageCalls[0].preset, 'diff');
+    assert.equal(stageCalls[1].preset, 'deep');
+    assert.notEqual(stageCalls[0].cwd, stageCalls[1].cwd, 'verifier must run in a fresh empty cwd');
+    assert.equal(res.llmMeta.model, 'gpt-6.2-sol');
+    assert.equal(res.llmMeta.verifierModel, 'gpt-6.2-astra');
+    assert.equal(res.llmMeta.verifierEffort, 'medium');
+    assert.equal(res.llmMeta.callsUsed, 2);
+    assert.deepEqual(res.llmMeta.verdicts, { confirmed: 1, needs_validation: 1, rejected: 1 });
+    assert.equal(res.findings.length, 2, 'rejected candidate must be omitted from findings[]');
+    assert.equal(res.rejectedCandidates.length, 1);
+
+    const confirmedFinding = res.findings.find((f) => f.verdict === 'confirmed');
+    assert.ok(confirmedFinding);
+    assert.equal(confirmedFinding.level, 'warning');
+    assert.equal(confirmedFinding.trace.length, 2);
+    assert.equal(confirmedFinding.remediation, 'Validate CLI input with strict allowlist.');
+
+    const needsValFinding = res.findings.find((f) => f.verdict === 'needs_validation');
+    assert.ok(needsValFinding);
+    assert.equal(needsValFinding.level, 'note', 'needs_validation must force level=note');
+    assert.equal(needsValFinding.validationBlocker.missingFact, 'os_file_permissions_at_runtime');
+    assert.equal(needsValFinding.rationale, 'SECRET_HUNTER_TRANSCRIPT_2');
+
+    // 4. Per-stage cache: repeat run makes 0 calls; changing verifierPreset hits Hunter cache and makes 1 Verifier call
+    const repeat = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      archetypes: ['cli'],
+      preset: 'diff',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async () => {
+        throw new Error('repeat run must hit both Hunter and Verifier caches');
+      },
+    });
+    assert.equal(repeat.cached, true);
+    assert.equal(repeat.llmMeta.callsUsed, 0);
+    assert.equal(repeat.findings.length, 2);
+
+    let verifierOnlyCalls = 0;
+    const changedVerifier = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      archetypes: ['cli'],
+      preset: 'diff',
+      verifierPreset: 'fast',
+      cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async (_cmd, args) => {
+        verifierOnlyCalls += 1;
+        assert.equal(args[args.indexOf('--preset') + 1], 'fast');
+        const prompt = fs.readFileSync(args[args.indexOf('--prompt-file') + 1], 'utf8');
+        assert.ok(prompt.includes('"verdicts"'), 'must invoke Verifier only when Hunter cache hits');
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            schemaVersion: 2,
+            verdicts: [
+              { candidateId: 'cand-1', verdict: 'confirmed', remediation: 'Fast verifier confirmed.' },
+              { candidateId: 'cand-2', verdict: 'rejected', reason: 'Fast verifier rejected.' },
+              { candidateId: 'cand-3', verdict: 'rejected', reason: 'Fast verifier rejected.' },
+            ],
+          }),
+          stderr: '',
+        };
+      },
+    });
+    assert.equal(verifierOnlyCalls, 1);
+    assert.equal(changedVerifier.llmMeta.hunterCacheHit, true);
+    assert.equal(changedVerifier.llmMeta.callsUsed, 1);
+
+    // 5. Budget cap: maxCalls = 3 with 7 candidates (batchSize = 2) -> 1 Hunter + 2 Verifier = 3 calls, 3 overflow verifier_budget_cap
+    let budgetCallCount = 0;
+    const sevenFindings = Array.from({ length: 7 }, (_, i) => ({
+      ruleId: 'llm/logic-bug',
+      file: 'cli/entry.mjs',
+      line: (i % 4) + 1,
+      level: 'warning',
+      confidence: 'high',
+      message: `Candidate ${i + 1}`,
+    }));
+    const cappedRes = await runSecondOpinionAdapter({
+      repoRoot: repoDir,
+      files,
+      archetypes: ['cli'],
+      preset: 'diff',
+      maxCalls: 3,
+      verifierBatchSize: 2,
+      noCache: true,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      commandRunner: async (_cmd, args) => {
+        budgetCallCount += 1;
+        const prompt = fs.readFileSync(args[args.indexOf('--prompt-file') + 1], 'utf8');
+        if (!prompt.includes('"verdicts"')) {
+          return { status: 0, stdout: JSON.stringify({ findings: sevenFindings }), stderr: '' };
+        }
+        const ids = Array.from(prompt.matchAll(/"candidateId":"(cand-\d+)"/g)).map((m) => m[1]);
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            schemaVersion: 2,
+            verdicts: ids.map((id) => ({ candidateId: id, verdict: 'confirmed', remediation: 'Checked.' })),
+          }),
+          stderr: '',
+        };
+      },
+    });
+    assert.equal(budgetCallCount, 3, 'must enforce maxCalls <= 3');
+    assert.equal(cappedRes.llmMeta.callsUsed, 3);
+    assert.equal(cappedRes.llmMeta.verdicts.confirmed, 4);
+    assert.equal(cappedRes.llmMeta.verdicts.needs_validation, 3);
+    const budgetOverflow = cappedRes.findings.filter(
+      (f) => f.validationBlocker && f.validationBlocker.missingFact === 'verifier_budget_cap'
+    );
+    assert.equal(budgetOverflow.length, 3);
+
+    // Invalid maxCalls = 6 fails closed with exitCode 2
+    await assert.rejects(
+      () =>
+        runSecondOpinionAdapter({
+          repoRoot: repoDir,
+          files,
+          maxCalls: 6,
+          llmBin: 'C:\\fake\\second-opinion.mjs',
+        }),
+      (err) => err && err.exitCode === 2
+    );
+
+    // 6. Pre-send leak guard trips cleanly with exitCode 2 and zero temp/cache writes; graphSummary secrets are scrubbed
+    const leakCacheDir = makeTempDir('kaira-v23-leak-cache-');
+    try {
+      const rawAws = 'AKIA' + 'IOSFODNN7EXAMPLE';
+      let sawScrubbedHint = false;
+      await runSecondOpinionAdapter({
+        repoRoot: repoDir,
+        files,
+        graphSummary: { hotHint: `leak=${rawAws}` },
+        cacheDir: leakCacheDir,
+        noCache: true,
+        llmBin: 'C:\\fake\\second-opinion.mjs',
+        commandRunner: async (_cmd, args) => {
+          const pf = args[args.indexOf('--prompt-file') + 1];
+          const prompt = fs.readFileSync(pf, 'utf8');
+          assert.equal(prompt.includes(rawAws), false, 'raw secret must never reach prompt file');
+          if (prompt.includes('[REDACTED:aws-access-key]')) sawScrubbedHint = true;
+          return { status: 0, stdout: 'NO_MATERIAL_ISSUES', stderr: '' };
+        },
+      });
+      assert.equal(sawScrubbedHint, true);
+      assert.equal(fs.readdirSync(leakCacheDir).length, 0);
+
+      await assert.rejects(
+        () =>
+          invokeIsolatedSecondOpinion({
+            binPath: 'C:\\fake\\second-opinion.mjs',
+            preset: 'diff',
+            fullPrompt: `unredacted secret ${rawAws}`,
+            leakLabel: 'test-pre-send',
+            timeoutMs: 5000,
+            commandRunner: async () => {
+              throw new Error('must abort before spawning on secret leak');
+            },
+          }),
+        (err) => err instanceof PreWriteLeakGuardError && err.exitCode === 2
+      );
+      assert.equal(fs.readdirSync(leakCacheDir).length, 0);
+    } finally {
+      fs.rmSync(leakCacheDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+import { LedgerValidationError, validateCoverageLedger } from '../src/engine/index.mjs';
+import { formatHelp, parseCliArgs } from '../cli/kaira-audit.mjs';
+
+test('v2.3 slice 4: SARIF codeFlows, coverage-ledger verdict/rejected sync, --fail-on-confirmed-llm policy & waivers', async () => {
+  const repoDir = makeTempDir('kaira-v23-s4-repo-');
+  const cacheDir = makeTempDir('kaira-v23-s4-cache-');
+  const outDir = path.join(repoDir, '.kaira-audit');
+  try {
+    fs.mkdirSync(path.join(repoDir, 'cli'), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'cli', 'cmd.mjs'),
+      'export function runCliCmd(arg) {\n  return arg;\n}\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repoDir, 'src', 'core.mjs'),
+      'export function execCore(v) {\n  return String(v);\n}\n',
+      'utf8'
+    );
+
+    const mockRunner = async (_cmd, args) => {
+      const pf = args[args.indexOf('--prompt-file') + 1];
+      const prompt = fs.readFileSync(pf, 'utf8');
+      if (!prompt.includes('"verdicts"')) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            findings: [
+              {
+                ruleId: 'llm/injection-or-boundary',
+                attackClass: 'DESKTOP-MOBILE-AND-LOCAL-IPC',
+                file: 'src/core.mjs',
+                line: 2,
+                level: 'error',
+                confidence: 'high',
+                crossedBoundary: 'cli-to-core',
+                impactedPrincipal: 'local-user',
+                message: 'CLI arg reaches core without validation.',
+                rationale: 'Unsanitized CLI argument.',
+                suggestedFix: 'Validate arg in runCliCmd.',
+                trace: [
+                  { kind: 'entrypoint', file: 'cli/cmd.mjs', line: 1, scope: 'runCliCmd', description: 'CLI entry' },
+                  { kind: 'sink', file: 'src/core.mjs', line: 2, scope: 'execCore', description: 'Core sink' },
+                ],
+                conditions: [{ kind: 'user_interaction', description: 'User supplies CLI flag.' }],
+              },
+              {
+                ruleId: 'llm/logic-bug',
+                attackClass: 'RESOURCE-EXHAUSTION-AND-AVAILABILITY',
+                file: 'cli/cmd.mjs',
+                line: 2,
+                level: 'warning',
+                confidence: 'medium',
+                message: 'Potential large input handling.',
+              },
+              {
+                ruleId: 'llm/authz-gap',
+                attackClass: 'DATA-ISOLATION-AND-LIFECYCLE',
+                file: 'src/core.mjs',
+                line: 1,
+                level: 'warning',
+                confidence: 'medium',
+                message: 'False positive auth check.',
+              },
+            ],
+          }),
+          stderr: '',
+        };
+      }
+
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          schemaVersion: 2,
+          verdicts: [
+            {
+              candidateId: 'cand-1',
+              verdict: 'confirmed',
+              confidence: 'high',
+              remediation: 'Validate arg strictly before execCore.',
+            },
+            {
+              candidateId: 'cand-2',
+              verdict: 'needs_validation',
+              validationBlocker: {
+                missingFact: 'max_input_length',
+                verificationPlan: 'Check caller length limit.',
+              },
+            },
+            {
+              candidateId: 'cand-3',
+              verdict: 'rejected',
+              reason: 'Pure function without auth boundary.',
+            },
+          ],
+        }),
+        stderr: '',
+      };
+    };
+
+    // 1. Default runAudit (failOnConfirmedLlm: false) exits 0, emits codeFlows + ledger verdicts
+    const defaultRes = await runAudit({
+      repoRoot: repoDir,
+      outDir,
+      profile: 'llm',
+      failOn: 'warning',
+      updateBaseline: true,
+      skipAdapters: ['ast-grep', 'ruff', 'floor-guard'],
+      llmCacheDir: cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      llmCommandRunner: mockRunner,
+    });
+    assert.equal(defaultRes.exitCode, 0, 'confirmed LLM finding must remain non-blocking by default');
+
+    const llmRun = defaultRes.sarifLog.runs.find(
+      (r) => r.tool?.driver?.properties?.kaira?.adapterId === 'second-opinion'
+    );
+    assert.ok(llmRun);
+    assert.equal(llmRun.results.length, 2, 'rejected candidate must not appear in SARIF results');
+
+    const confirmedRes = llmRun.results.find((r) => r.properties?.kaira?.verdict === 'confirmed');
+    assert.ok(confirmedRes);
+    assert.equal(confirmedRes.level, 'warning');
+    assert.ok(Array.isArray(confirmedRes.codeFlows) && confirmedRes.codeFlows.length === 1);
+    const tfl = confirmedRes.codeFlows[0].threadFlows[0].locations;
+    assert.equal(tfl.length, 2);
+    assert.equal(tfl[0].location.physicalLocation.artifactLocation.uri, 'cli/cmd.mjs');
+    assert.equal(tfl[1].location.physicalLocation.artifactLocation.uri, 'src/core.mjs');
+    assert.equal(tfl[0].location.physicalLocation.region.snippet, undefined, 'codeFlows must never include snippets');
+    assert.equal(confirmedRes.properties.kaira.remediation, 'Validate arg strictly before execCore.');
+    assert.equal(confirmedRes.properties.kaira.crossedBoundary, 'cli-to-core');
+
+    const needsValRes = llmRun.results.find((r) => r.properties?.kaira?.verdict === 'needs_validation');
+    assert.ok(needsValRes);
+    assert.equal(needsValRes.level, 'note');
+    assert.equal(needsValRes.properties.kaira.validationBlocker.missingFact, 'max_input_length');
+
+    // Coverage ledger reflects verdicts and rejected candidate
+    assert.ok(defaultRes.coverageLedger.llmVerdicts);
+    assert.equal(defaultRes.coverageLedger.llmVerdicts.confirmed, 1);
+    assert.equal(defaultRes.coverageLedger.llmVerdicts.needs_validation, 1);
+    assert.equal(defaultRes.coverageLedger.llmVerdicts.rejected, 1);
+    assert.equal(defaultRes.coverageLedger.llmVerdicts.rejectedCandidates.length, 1);
+    const ipcUnit = defaultRes.coverageLedger.units.find(
+      (u) => u.attackClass === 'DESKTOP-MOBILE-AND-LOCAL-IPC'
+    );
+    assert.ok(ipcUnit);
+    assert.equal(ipcUnit.evidenceKind, 'llm-verified');
+    assert.equal(ipcUnit.llmVerdicts.confirmed, 1);
+
+    // Baseline excludes confirmed LLM finding
+    const baselineDoc = JSON.parse(fs.readFileSync(path.join(repoDir, '.kaira-audit.baseline.json'), 'utf8'));
+    assert.equal(baselineDoc.entries.some((e) => e.toolId === 'second-opinion'), false);
+
+    // 2. failOnConfirmedLlm: true fails (exit 1) on unsuppressed confirmed finding
+    const strictRes = await runAudit({
+      repoRoot: repoDir,
+      outDir,
+      profile: 'llm',
+      failOnConfirmedLlm: true,
+      skipAdapters: ['ast-grep', 'ruff', 'floor-guard'],
+      llmCacheDir: cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      llmCommandRunner: mockRunner,
+    });
+    assert.equal(strictRes.exitCode, 1, 'failOnConfirmedLlm must exit 1 on unsuppressed confirmed finding');
+
+    // 3. Active waiver on confirmed finding suppresses --fail-on-confirmed-llm exit 1
+    const confirmedFp = confirmedRes.partialFingerprints['kaira/v1'];
+    fs.writeFileSync(
+      path.join(repoDir, '.kaira-audit.waivers.json'),
+      JSON.stringify({
+        waivers: [
+          {
+            fingerprint: confirmedFp,
+            owner: '@sec',
+            reason: 'Accepted local CLI behavior',
+            expires: '2099-12-31',
+          },
+        ],
+      }),
+      'utf8'
+    );
+    const waivedRes = await runAudit({
+      repoRoot: repoDir,
+      outDir,
+      profile: 'llm',
+      failOnConfirmedLlm: true,
+      skipAdapters: ['ast-grep', 'ruff', 'floor-guard'],
+      llmCacheDir: cacheDir,
+      llmBin: 'C:\\fake\\second-opinion.mjs',
+      llmCommandRunner: mockRunner,
+    });
+    assert.equal(waivedRes.exitCode, 0, 'active waiver on confirmed LLM finding must allow exit 0');
+
+    // 4. failOnConfirmedLlm: true exits 0 when only needs_validation exists
+    const needsOnlyPolicy = evaluatePolicy(
+      [
+        {
+          ruleId: 'llm/logic-bug',
+          advisory: true,
+          verdict: 'needs_validation',
+          level: 'note',
+          fingerprint: 'fp-nv',
+        },
+      ],
+      { failOn: 'error', failOnConfirmedLlm: true }
+    );
+    assert.equal(needsOnlyPolicy.exitCode, 0);
+
+    // 5. CLI flag + help + ledger-validator negative test
+    assert.ok(formatHelp('scan').includes('--fail-on-confirmed-llm'));
+    const parsedFlag = parseCliArgs(['node', 'kaira-audit.mjs', 'scan', '.', '--profile', 'llm', '--fail-on-confirmed-llm']);
+    assert.equal(parsedFlag.failOnConfirmedLlm, true);
+
+    const badLedger = {
+      ...defaultRes.coverageLedger,
+      llmVerdicts: { confirmed: -1, needs_validation: 0, rejected: 0 },
+    };
+    const valRes = validateCoverageLedger(badLedger);
+    assert.equal(valRes.valid, false);
+    assert.throws(
+      () => {
+        if (!valRes.valid) throw new LedgerValidationError(valRes.errors.join('; '));
+      },
+      (err) => err instanceof LedgerValidationError && err.exitCode === 2
+    );
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 });

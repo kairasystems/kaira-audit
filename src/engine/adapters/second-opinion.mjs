@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+import { ATTACK_PACK_IDS } from '../attack-packs/catalog.mjs';
+import { buildArchetypeAttackChecklist } from '../attack-packs/checklists.mjs';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
 import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
@@ -24,11 +26,18 @@ import {
 
 export const SECOND_OPINION_TOOL_ID = 'second-opinion';
 export const MAX_LLM_FINDINGS = 20;
+export const DEFAULT_MAX_LLM_CALLS = 3;
+export const MAX_LLM_CALLS_CEILING = 5;
+export const DEFAULT_HUNTER_PRESET = 'diff';
+export const DEFAULT_VERIFIER_PRESET = 'deep';
+export const DEFAULT_VERIFIER_BATCH_SIZE = 3;
+
 const MAX_HEADER_BYTES = 4 * 1024;
 const CODEX_MAX_BYTES = 64 * 1024;
 const CLAUDE_MAX_BYTES = 12 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_TOP_K = 8;
+const DEFAULT_SLICE_RADIUS = 40;
 
 const LLM_PROVIDER_ENV_KEYS = new Set([
   'OPENAI_API_KEY',
@@ -52,7 +61,27 @@ export const LLM_RULE_TAXONOMY = Object.freeze([
   'llm/general-advisory',
 ]);
 
+export const TRACE_STEP_KINDS = Object.freeze(['entrypoint', 'propagation', 'sink']);
+
+export const CONDITION_KINDS = Object.freeze([
+  'authentication_level',
+  'authorization_role',
+  'user_interaction',
+  'system_configuration',
+  'network_routing',
+  'environmental_dependency',
+  'data_state',
+  'timing_dependency',
+  'third_party_dependency',
+]);
+
+export const VERIFICATION_VERDICTS = Object.freeze(['confirmed', 'needs_validation', 'rejected']);
+
 const TAXONOMY_SET = new Set(LLM_RULE_TAXONOMY);
+const TRACE_KIND_SET = new Set(TRACE_STEP_KINDS);
+const CONDITION_KIND_SET = new Set(CONDITION_KINDS);
+const VERDICT_SET = new Set(VERIFICATION_VERDICTS);
+const ATTACK_PACK_SET = new Set(ATTACK_PACK_IDS);
 const CONFIDENCE_RANK = Object.freeze({ low: 1, medium: 2, high: 3 });
 
 const CLAUDE_PRESETS = new Set(['claude', 'claude-fast', 'claude-deep', 'claude-opus']);
@@ -82,12 +111,24 @@ const PRESET_EFFORT_MAP = Object.freeze({
 });
 
 function resolvePresetModel(preset) {
-  return PRESET_MODEL_MAP[String(preset || 'diff').toLowerCase()] || 'gpt-6.2-sol';
+  return PRESET_MODEL_MAP[String(preset || DEFAULT_HUNTER_PRESET).toLowerCase()] || 'gpt-6.2-sol';
 }
 
 function resolvePresetEffort(preset, explicitEffort) {
   if (explicitEffort) return String(explicitEffort).toLowerCase();
-  return PRESET_EFFORT_MAP[String(preset || 'diff').toLowerCase()] || 'medium';
+  return PRESET_EFFORT_MAP[String(preset || DEFAULT_HUNTER_PRESET).toLowerCase()] || 'medium';
+}
+
+export function resolveDefaultVerifierPreset(hunterPreset) {
+  const norm = String(hunterPreset || DEFAULT_HUNTER_PRESET).toLowerCase();
+  return norm === 'deep' ? 'diff' : DEFAULT_VERIFIER_PRESET;
+}
+
+export function resolveVerifierEffort(verifierPreset, explicitEffort) {
+  if (explicitEffort) return String(explicitEffort).toLowerCase();
+  const norm = String(verifierPreset || DEFAULT_VERIFIER_PRESET).toLowerCase();
+  if (norm === 'deep') return 'medium';
+  return resolvePresetEffort(norm, null);
 }
 
 const DENIED_BASENAMES = new Set([
@@ -106,16 +147,32 @@ const DENIED_BASENAMES = new Set([
 
 const DENIED_EXTS = new Set(['.pem', '.key', '.p12', '.pfx']);
 
-const PROMPT_TEMPLATE_V1 = [
-  'You are a read-only security and architecture reviewer.',
-  'Return ONLY valid JSON: {"schemaVersion":1,"findings":[{"ruleId","file","line","level","confidence","message","rationale","suggestedFix"}]} or NO_MATERIAL_ISSUES.',
+const HUNTER_PROMPT_TEMPLATE_V2 = [
+  'You are Stage 1 (Hunter) in a read-only security and architecture review.',
+  'Return ONLY valid JSON: {"schemaVersion":2,"findings":[{"ruleId","attackClass","file","line","level","confidence","crossedBoundary","impactedPrincipal","trace":[{"kind","file","line","scope","description"}],"conditions":[{"kind","description"}],"message","rationale","suggestedFix"}]} or NO_MATERIAL_ISSUES.',
   `Allowed ruleId values: ${LLM_RULE_TAXONOMY.join(', ')}.`,
+  `Allowed trace[].kind values: ${TRACE_STEP_KINDS.join(', ')}.`,
+  `Allowed conditions[].kind values: ${CONDITION_KINDS.join(', ')}.`,
   'Only reference files present in the packet below. Never suggest more than 20 findings.',
 ].join('\n');
 
-const PROMPT_TEMPLATE_HASH = crypto
+const VERIFIER_PROMPT_TEMPLATE_V2 = [
+  'You are Stage 2 (Independent Verifier) in a read-only adversarial security review.',
+  'Verify each candidate claim strictly against the scrubbed source slices below without assuming unshown runtime state.',
+  'Return ONLY valid JSON: {"schemaVersion":2,"verdicts":[{"candidateId","verdict","confidence","trace":[{"kind","file","line","scope","description"}],"conditions":[{"kind","description"}],"validationBlocker":{"missingFact","verificationPlan"},"remediation","reason"}]}.',
+  `Allowed verdict values: ${VERIFICATION_VERDICTS.join(', ')}.`,
+  'Use "confirmed" ONLY when entrypoint -> sink and preconditions are proven in the slices; use "needs_validation" with validationBlocker when runtime/config/external state is unseen; use "rejected" when disproven.',
+].join('\n');
+
+const HUNTER_PROMPT_TEMPLATE_HASH = crypto
   .createHash('sha256')
-  .update(PROMPT_TEMPLATE_V1)
+  .update(HUNTER_PROMPT_TEMPLATE_V2)
+  .digest('hex')
+  .slice(0, 16);
+
+const VERIFIER_PROMPT_TEMPLATE_HASH = crypto
+  .createHash('sha256')
+  .update(VERIFIER_PROMPT_TEMPLATE_V2)
   .digest('hex')
   .slice(0, 16);
 
@@ -132,13 +189,76 @@ export function isPreSendDeniedPath(relPath) {
 }
 
 function getPresetMaxBytes(preset) {
-  return CLAUDE_PRESETS.has(String(preset || 'diff').toLowerCase()) ? CLAUDE_MAX_BYTES : CODEX_MAX_BYTES;
+  return CLAUDE_PRESETS.has(String(preset || DEFAULT_HUNTER_PRESET).toLowerCase()) ? CLAUDE_MAX_BYTES : CODEX_MAX_BYTES;
 }
 
 function truncateUtf8(str, maxBytes) {
   if (Buffer.byteLength(str, 'utf8') <= maxBytes) return str;
-  const buf = Buffer.from(str, 'utf8').subarray(0, maxBytes);
-  return buf.toString('utf8');
+  if (maxBytes <= 0) return '';
+  let buf = Buffer.from(str, 'utf8').subarray(0, maxBytes);
+  let end = buf.length;
+  while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  if (end > 0 && (buf[end - 1] & 0xc0) === 0xc0) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString('utf8');
+}
+
+function compileExcludeMatchers(excludePatterns) {
+  const compiledExcludes = [];
+  for (const item of Array.isArray(excludePatterns) ? excludePatterns : []) {
+    if (typeof item === 'string') compiledExcludes.push(...compileExcludePatterns([item]));
+    else if (item && typeof item === 'object') compiledExcludes.push(item);
+  }
+  return compiledExcludes;
+}
+
+function isPathExcluded(compiledExcludes, normPath) {
+  const segs = normPath.split('/');
+  if (segs.some((s) => DEFAULT_IGNORES.has(s.toLowerCase()) || s.startsWith('.git'))) return true;
+  const base = segs[segs.length - 1] || '';
+  return matchesExcludePattern(compiledExcludes, normPath, base);
+}
+
+function resolveRealRepoRoot(repoRoot) {
+  let realRepoRoot = path.resolve(repoRoot || '.');
+  try {
+    realRepoRoot = fs.realpathSync(realRepoRoot);
+  } catch (err) {
+    void err;
+  }
+  return realRepoRoot;
+}
+
+function readSafeRepoTextFile(repoRoot, realRepoRoot, relPath) {
+  const absPath = path.join(repoRoot, relPath);
+  let lst;
+  try {
+    lst = fs.lstatSync(absPath);
+  } catch (err) {
+    void err;
+    return null;
+  }
+  if (!lst.isFile() || lst.isSymbolicLink()) return null;
+  let realFile;
+  try {
+    realFile = fs.realpathSync(absPath);
+  } catch (err) {
+    void err;
+    return null;
+  }
+  if (realFile !== realRepoRoot && !realFile.startsWith(realRepoRoot + path.sep)) return null;
+  let rawBuf;
+  try {
+    rawBuf = fs.readFileSync(realFile);
+  } catch (err) {
+    void err;
+    return null;
+  }
+  if (isBinaryBuffer(rawBuf)) return null;
+  return scrubString(rawBuf.toString('utf8'));
 }
 
 async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
@@ -160,7 +280,7 @@ async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
       const status = raw.slice(0, 2);
       rel = raw.slice(3);
       if (status.includes('R') || status.includes('C')) {
-        i += 1; // skip original path entry in porcelain -z rename/copy
+        i += 1;
       }
     }
     const norm = rel.replace(/\\/g, '/');
@@ -256,7 +376,7 @@ async function collectDiffHunksByFile(repoRoot, baseRef, diffFiles) {
 
 export function assembleScrubbedContextPacket({
   repoRoot,
-  preset = 'diff',
+  preset = DEFAULT_HUNTER_PRESET,
   topK = DEFAULT_TOP_K,
   files = [],
   diffFiles = [],
@@ -264,32 +384,41 @@ export function assembleScrubbedContextPacket({
   excludePatterns = [],
   explicitDiffScope = false,
   graphSummary = null,
+  archetypes = null,
+  surfaceCues = null,
+  agentSurfaceFiles = null,
 } = {}) {
   const maxBytes = Math.max(
     MAX_HEADER_BYTES + 256,
-    getPresetMaxBytes(preset) - Buffer.byteLength(`${PROMPT_TEMPLATE_V1}\n\n`, 'utf8')
+    getPresetMaxBytes(preset) - Buffer.byteLength(`${HUNTER_PROMPT_TEMPLATE_V2}\n\n`, 'utf8')
   );
   const diffSet = new Set((diffFiles || []).map((f) => String(f).replace(/\\/g, '/')));
   const scopeMode = explicitDiffScope || diffSet.size > 0 ? 'diff' : 'top-k';
   const effectiveTopK = Math.max(1, Number(topK) || DEFAULT_TOP_K);
-  const compiledExcludes = [];
-  for (const item of Array.isArray(excludePatterns) ? excludePatterns : []) {
-    if (typeof item === 'string') compiledExcludes.push(...compileExcludePatterns([item]));
-    else if (item && typeof item === 'object') compiledExcludes.push(item);
-  }
-  const isExcludedPath = (normPath) => {
-    const segs = normPath.split('/');
-    if (segs.some((s) => DEFAULT_IGNORES.has(s.toLowerCase()) || s.startsWith('.git'))) return true;
-    const base = segs[segs.length - 1] || '';
-    return matchesExcludePattern(compiledExcludes, normPath, base);
-  };
+  const compiledExcludes = compileExcludeMatchers(excludePatterns);
+
+  const effectiveArchetypes = archetypes ?? graphSummary?.archetypes ?? [];
+  const effectiveSurfaceCues = surfaceCues ?? graphSummary?.surfaceCues ?? [];
+  const effectiveAgentFiles = agentSurfaceFiles ?? graphSummary?.agentSurfaceFiles ?? [];
+  const checklist = buildArchetypeAttackChecklist({
+    archetypes: effectiveArchetypes,
+    surfaceCues: effectiveSurfaceCues,
+    files,
+    agentSurfaceFiles: effectiveAgentFiles,
+    maxBytes: 1400,
+  });
 
   const headerObj = {
-    preset: String(preset || 'diff'),
+    preset: String(preset || DEFAULT_HUNTER_PRESET),
     scopeMode,
+    attackPacks: checklist.packIds,
     summary: graphSummary ? scrubDeep(graphSummary) : null,
   };
-  let headerText = `# Structural Summary\n${JSON.stringify(headerObj)}\n\n`;
+  let headerText = `# Structural Summary\n${JSON.stringify(headerObj)}\n`;
+  if (checklist.packIds.length > 0 && checklist.promptSection) {
+    headerText += `${scrubString(checklist.promptSection)}\n`;
+  }
+  headerText += '\n';
   if (Buffer.byteLength(headerText, 'utf8') > MAX_HEADER_BYTES) {
     headerText = `${truncateUtf8(headerText, MAX_HEADER_BYTES - 16)}\n...[truncated]\n`;
   }
@@ -298,7 +427,7 @@ export function assembleScrubbedContextPacket({
   if (scopeMode === 'diff') {
     const known = new Set(fileList.map((f) => (f && typeof f.path === 'string' ? f.path.replace(/\\/g, '/') : '')));
     for (const dp of diffSet) {
-      if (!known.has(dp) && !isPreSendDeniedPath(dp) && !isExcludedPath(dp)) {
+      if (!known.has(dp) && !isPreSendDeniedPath(dp) && !isPathExcluded(compiledExcludes, dp)) {
         fileList.push({ path: dp, blastScore: 0 });
       }
     }
@@ -308,7 +437,7 @@ export function assembleScrubbedContextPacket({
     .filter((f) => {
       if (!f || typeof f.path !== 'string' || isPreSendDeniedPath(f.path)) return false;
       const norm = f.path.replace(/\\/g, '/');
-      if (isExcludedPath(norm)) return false;
+      if (isPathExcluded(compiledExcludes, norm)) return false;
       if (scopeMode === 'diff') return diffSet.has(norm);
       return !isTestFile(norm);
     })
@@ -326,33 +455,10 @@ export function assembleScrubbedContextPacket({
   const chunks = [headerText];
   let usedBytes = Buffer.byteLength(headerText, 'utf8');
   const sentFiles = new Map();
-
-  let realRepoRoot = path.resolve(repoRoot || '.');
-  try {
-    realRepoRoot = fs.realpathSync(realRepoRoot);
-  } catch (err) {
-    void err;
-  }
+  const realRepoRoot = resolveRealRepoRoot(repoRoot);
 
   for (const item of candidates) {
     if (scopeMode !== 'diff' && sentFiles.size >= effectiveTopK) break;
-    const absPath = path.join(repoRoot, item.path);
-    let lst;
-    try {
-      lst = fs.lstatSync(absPath);
-    } catch (err) {
-      void err;
-      continue;
-    }
-    if (!lst.isFile() || lst.isSymbolicLink()) continue;
-    let realFile;
-    try {
-      realFile = fs.realpathSync(absPath);
-    } catch (err) {
-      void err;
-      continue;
-    }
-    if (realFile !== realRepoRoot && !realFile.startsWith(realRepoRoot + path.sep)) continue;
     const hunkEntry =
       scopeMode === 'diff' && diffHunksByFile instanceof Map ? diffHunksByFile.get(item.path) : null;
 
@@ -362,15 +468,9 @@ export function assembleScrubbedContextPacket({
       contentToPack = hunkEntry.text;
       isDiffHunk = true;
     } else {
-      let rawBuf;
-      try {
-        rawBuf = fs.readFileSync(realFile);
-      } catch (err) {
-        void err;
-        continue;
-      }
-      if (isBinaryBuffer(rawBuf)) continue;
-      contentToPack = scrubString(rawBuf.toString('utf8'));
+      const text = readSafeRepoTextFile(repoRoot, realRepoRoot, item.path);
+      if (text === null) continue;
+      contentToPack = text;
     }
 
     const fileHeader = `## FILE: ${item.path} (blastScore=${item.blastScore})${isDiffHunk ? ' [diff]' : ''}\n`;
@@ -386,10 +486,10 @@ export function assembleScrubbedContextPacket({
     if (isDiffHunk) {
       const ranges = extractHunkLineRanges(body);
       const maxEnd = ranges.reduce((acc, [, e]) => Math.max(acc, e), 1);
-      sentFiles.set(item.path, { lineCount: maxEnd, ranges });
+      sentFiles.set(item.path, { lineCount: maxEnd, ranges, blastScore: item.blastScore });
     } else {
       const includedLineCount = body.split(/\r?\n/).length;
-      sentFiles.set(item.path, { lineCount: includedLineCount });
+      sentFiles.set(item.path, { lineCount: includedLineCount, blastScore: item.blastScore });
     }
     if (usedBytes >= maxBytes) break;
   }
@@ -404,6 +504,7 @@ export function assembleScrubbedContextPacket({
     hash,
     scopeMode,
     sentFiles,
+    attackPacks: checklist.packIds,
   };
 }
 
@@ -435,10 +536,58 @@ function extractJsonObject(rawStdout) {
   }
 }
 
+function isLineWithinFileMeta(line, fileMeta) {
+  if (!Number.isInteger(line) || line < 1 || !fileMeta) return false;
+  const hasRanges = Array.isArray(fileMeta.ranges) && fileMeta.ranges.length > 0;
+  if (hasRanges) {
+    return fileMeta.ranges.some(([s, e]) => line >= s && line <= e);
+  }
+  return line <= Math.max(1, fileMeta.lineCount || 1);
+}
+
+function normalizeGroundedTrace(rawTrace, filesMetaMap) {
+  if (!Array.isArray(rawTrace)) return [];
+  const out = [];
+  for (const step of rawTrace) {
+    if (!step || typeof step !== 'object') continue;
+    const kind = typeof step.kind === 'string' ? step.kind.trim().toLowerCase() : '';
+    if (!TRACE_KIND_SET.has(kind)) continue;
+    const relFile = typeof step.file === 'string' ? step.file.replace(/\\/g, '/') : '';
+    const fileMeta = filesMetaMap instanceof Map ? filesMetaMap.get(relFile) : null;
+    if (!fileMeta) continue;
+    const lineNum = Number(step.line);
+    if (!isLineWithinFileMeta(lineNum, fileMeta)) continue;
+    const scope = typeof step.scope === 'string' && step.scope.trim() ? scrubString(step.scope.trim()) : undefined;
+    const description = scrubString(String(step.description || step.scope || kind));
+    out.push({
+      kind,
+      file: relFile,
+      line: lineNum,
+      ...(scope ? { scope } : {}),
+      description,
+    });
+  }
+  return out;
+}
+
+function normalizeConditions(rawConditions) {
+  if (!Array.isArray(rawConditions)) return [];
+  const out = [];
+  for (const cond of rawConditions) {
+    if (!cond || typeof cond !== 'object') continue;
+    const kind = typeof cond.kind === 'string' ? cond.kind.trim().toLowerCase() : '';
+    if (!CONDITION_KIND_SET.has(kind)) continue;
+    const desc = typeof cond.description === 'string' ? scrubString(cond.description.trim()) : '';
+    if (!desc) continue;
+    out.push({ kind, description: desc });
+  }
+  return out;
+}
+
 export function parseAndGroundLlmResponse(
   rawStdout,
   sentFiles,
-  { minConfidence = 'medium', preset = 'diff', effort = null, scopeMode = 'top-k', cacheHit = false } = {}
+  { minConfidence = 'medium', preset = DEFAULT_HUNTER_PRESET, effort = null, scopeMode = 'top-k', cacheHit = false } = {}
 ) {
   if (typeof rawStdout === 'string' && rawStdout.trim() === 'NO_MATERIAL_ISSUES') {
     return { ok: true, findings: [] };
@@ -451,6 +600,7 @@ export function parseAndGroundLlmResponse(
 
   const minRank = CONFIDENCE_RANK[String(minConfidence || 'medium').toLowerCase()] || 2;
   const grounded = [];
+  const seenIds = new Set();
 
   for (const raw of parsed.findings) {
     if (grounded.length >= MAX_LLM_FINDINGS) break;
@@ -468,12 +618,7 @@ export function parseAndGroundLlmResponse(
     const ruleId = TAXONOMY_SET.has(rawRule) ? rawRule : 'llm/general-advisory';
 
     const rawLine = Number(raw.line);
-    const hasRanges = Array.isArray(fileMeta.ranges) && fileMeta.ranges.length > 0;
-    const inRange =
-      Number.isInteger(rawLine) &&
-      (hasRanges
-        ? fileMeta.ranges.some(([s, e]) => rawLine >= s && rawLine <= e)
-        : rawLine >= 1 && rawLine <= Math.max(1, fileMeta.lineCount));
+    const inRange = isLineWithinFileMeta(rawLine, fileMeta);
     const line = inRange ? rawLine : 1;
     const grounding = inRange ? 'line' : 'file-only';
 
@@ -481,9 +626,31 @@ export function parseAndGroundLlmResponse(
     let level = rawLevel === 'note' ? 'note' : 'warning';
     if (!inRange) level = 'note';
 
+    let candidateId = `cand-${grounded.length + 1}`;
+    if (typeof raw.candidateId === 'string' && raw.candidateId.trim()) {
+      const cleaned = scrubString(raw.candidateId.trim()).slice(0, 64);
+      if (cleaned && !seenIds.has(cleaned)) candidateId = cleaned;
+    }
+    seenIds.add(candidateId);
+
+    const rawAttack = typeof raw.attackClass === 'string' ? raw.attackClass.trim() : '';
+    const attackClass = ATTACK_PACK_SET.has(rawAttack) ? rawAttack : undefined;
+    const crossedBoundary =
+      typeof raw.crossedBoundary === 'string' && raw.crossedBoundary.trim()
+        ? scrubString(raw.crossedBoundary.trim())
+        : undefined;
+    const impactedPrincipal =
+      typeof raw.impactedPrincipal === 'string' && raw.impactedPrincipal.trim()
+        ? scrubString(raw.impactedPrincipal.trim())
+        : undefined;
+    const trace = normalizeGroundedTrace(raw.trace, sentFiles);
+    const conditions = normalizeConditions(raw.conditions);
+
     grounded.push({
+      candidateId,
       tool: SECOND_OPINION_TOOL_ID,
       ruleId,
+      ...(attackClass ? { attackClass } : {}),
       category: 'advisory',
       advisory: true,
       file: relFile,
@@ -491,11 +658,16 @@ export function parseAndGroundLlmResponse(
       level,
       confidence: conf,
       grounding,
+      ...(crossedBoundary ? { crossedBoundary } : {}),
+      ...(impactedPrincipal ? { impactedPrincipal } : {}),
+      ...(trace.length > 0 ? { trace } : {}),
+      ...(conditions.length > 0 ? { conditions } : {}),
       message: scrubString(String(raw.message || 'Advisory finding from second-opinion review.')),
       rationale: raw.rationale ? scrubString(String(raw.rationale)) : undefined,
       suggestedFix: raw.suggestedFix ? scrubString(String(raw.suggestedFix)) : undefined,
+      blastScore: Number(fileMeta.blastScore || 0),
       llmMeta: {
-        preset: String(preset || 'diff'),
+        preset: String(preset || DEFAULT_HUNTER_PRESET),
         model: resolvePresetModel(preset),
         effort: resolvePresetEffort(preset, effort),
         cacheHit: Boolean(cacheHit),
@@ -505,6 +677,176 @@ export function parseAndGroundLlmResponse(
   }
 
   return { ok: true, findings: grounded };
+}
+
+function mergeLineRanges(intervals) {
+  if (!intervals.length) return [];
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [[sorted[0][0], sorted[0][1]]];
+  for (let i = 1; i < sorted.length; i++) {
+    const [s, e] = sorted[i];
+    const last = merged[merged.length - 1];
+    if (s <= last[1] + 1) {
+      last[1] = Math.max(last[1], e);
+    } else {
+      merged.push([s, e]);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Builds the scrubbed Stage 2 Verifier packet containing ONLY candidate claims/traces
+ * (never Hunter rationale) and bounded +/-sliceRadius source slices.
+ */
+export function buildVerifierPacket({
+  repoRoot,
+  candidates = [],
+  verifierPreset = DEFAULT_VERIFIER_PRESET,
+  excludePatterns = [],
+  sliceRadius = DEFAULT_SLICE_RADIUS,
+} = {}) {
+  const maxBytes = Math.max(
+    1024,
+    getPresetMaxBytes(verifierPreset) - Buffer.byteLength(`${VERIFIER_PROMPT_TEMPLATE_V2}\n\n`, 'utf8')
+  );
+  const compiledExcludes = compileExcludeMatchers(excludePatterns);
+  const realRepoRoot = resolveRealRepoRoot(repoRoot);
+  const radius = Math.max(5, Number(sliceRadius) || DEFAULT_SLICE_RADIUS);
+
+  // Strip Hunter rationale/reasoning transcript strictly
+  const claimsPayload = (candidates || []).map((c) => ({
+    candidateId: c.candidateId,
+    ruleId: c.ruleId,
+    ...(c.attackClass ? { attackClass: c.attackClass } : {}),
+    file: c.file,
+    line: c.line,
+    ...(c.crossedBoundary ? { crossedBoundary: c.crossedBoundary } : {}),
+    ...(c.impactedPrincipal ? { impactedPrincipal: c.impactedPrincipal } : {}),
+    trace: Array.isArray(c.trace) ? c.trace : [],
+    conditions: Array.isArray(c.conditions) ? c.conditions : [],
+    message: c.message,
+    ...(c.suggestedFix ? { suggestedFix: c.suggestedFix } : {}),
+  }));
+
+  const claimsBlock = `# Candidate Claims\n${JSON.stringify(scrubDeep(claimsPayload))}\n\n`;
+  const chunks = [claimsBlock];
+  let usedBytes = Buffer.byteLength(claimsBlock, 'utf8');
+
+  const linesByFile = new Map();
+  for (const c of candidates || []) {
+    if (!c || typeof c.file !== 'string') continue;
+    const addLine = (fPath, ln) => {
+      const norm = String(fPath || '').replace(/\\/g, '/');
+      if (!norm || isPreSendDeniedPath(norm) || isPathExcluded(compiledExcludes, norm)) return;
+      if (!linesByFile.has(norm)) linesByFile.set(norm, new Set());
+      linesByFile.get(norm).add(Math.max(1, Number(ln) || 1));
+    };
+    addLine(c.file, c.line);
+    for (const step of Array.isArray(c.trace) ? c.trace : []) {
+      addLine(step.file, step.line);
+    }
+  }
+
+  const slicedFiles = new Map();
+  const sortedPaths = Array.from(linesByFile.keys()).sort((a, b) => a.localeCompare(b));
+
+  for (const relPath of sortedPaths) {
+    const content = readSafeRepoTextFile(repoRoot, realRepoRoot, relPath);
+    if (content === null) continue;
+    const allLines = content.split(/\r?\n/);
+    const totalLines = Math.max(1, allLines.length);
+    const targetLines = Array.from(linesByFile.get(relPath));
+    const windows = mergeLineRanges(
+      targetLines.map((ln) => [Math.max(1, ln - radius), Math.min(totalLines, ln + radius)])
+    );
+    const sliceLines = [];
+    for (const [start, end] of windows) {
+      sliceLines.push(`@@ lines ${start}-${end} @@`);
+      for (let ln = start; ln <= end; ln++) {
+        sliceLines.push(`L${ln}: ${allLines[ln - 1] ?? ''}`);
+      }
+    }
+    const bodyRaw = sliceLines.join('\n');
+    const fileHeader = `## SLICE: ${relPath}\n`;
+    const fileFooter = '\n';
+    const overhead = Buffer.byteLength(fileHeader + fileFooter, 'utf8');
+    if (usedBytes + overhead >= maxBytes) break;
+
+    const remaining = maxBytes - usedBytes - overhead;
+    const body = truncateUtf8(bodyRaw, remaining);
+    const block = `${fileHeader}${body}${fileFooter}`;
+    chunks.push(block);
+    usedBytes += Buffer.byteLength(block, 'utf8');
+    slicedFiles.set(relPath, { lineCount: totalLines, ranges: windows });
+    if (usedBytes >= maxBytes) break;
+  }
+
+  const text = chunks.join('');
+  assertSecretSafePayload(text, 'second-opinion-verifier-pre-send');
+  const hash = crypto.createHash('sha256').update(text).digest('hex');
+
+  return {
+    text,
+    bytes: Buffer.byteLength(text, 'utf8'),
+    hash,
+    slicedFiles,
+  };
+}
+
+export function parseVerifierResponse(rawStdout, slicedFiles) {
+  const parsed = extractJsonObject(rawStdout);
+  if (!parsed || !Array.isArray(parsed.verdicts)) {
+    return { ok: false, verdictsById: new Map(), reason: 'Invalid verifier JSON or missing verdicts array' };
+  }
+
+  const verdictsById = new Map();
+  for (const raw of parsed.verdicts) {
+    if (!raw || typeof raw !== 'object') continue;
+    const candidateId = typeof raw.candidateId === 'string' ? scrubString(raw.candidateId.trim()) : '';
+    if (!candidateId) continue;
+
+    const rawVerdict = typeof raw.verdict === 'string' ? raw.verdict.trim().toLowerCase() : '';
+    const verdict = VERDICT_SET.has(rawVerdict) ? rawVerdict : 'needs_validation';
+    const rawConf = typeof raw.confidence === 'string' ? raw.confidence.trim().toLowerCase() : '';
+    const confidence = CONFIDENCE_RANK[rawConf] ? rawConf : undefined;
+    const trace = normalizeGroundedTrace(raw.trace, slicedFiles);
+    const conditions = normalizeConditions(raw.conditions);
+    const remediation =
+      typeof raw.remediation === 'string' && raw.remediation.trim()
+        ? scrubString(raw.remediation.trim())
+        : undefined;
+    const reason =
+      typeof raw.reason === 'string' && raw.reason.trim()
+        ? scrubString(raw.reason.trim())
+        : undefined;
+
+    let validationBlocker;
+    if (raw.validationBlocker && typeof raw.validationBlocker === 'object') {
+      const missingFact =
+        typeof raw.validationBlocker.missingFact === 'string' && raw.validationBlocker.missingFact.trim()
+          ? scrubString(raw.validationBlocker.missingFact.trim())
+          : 'unverified_preconditions';
+      const verificationPlan =
+        typeof raw.validationBlocker.verificationPlan === 'string' && raw.validationBlocker.verificationPlan.trim()
+          ? scrubString(raw.validationBlocker.verificationPlan.trim())
+          : 'Verify the candidate preconditions and entrypoint-to-sink path locally.';
+      validationBlocker = { missingFact, verificationPlan };
+    }
+
+    verdictsById.set(candidateId, {
+      candidateId,
+      verdict,
+      ...(confidence ? { confidence } : {}),
+      ...(trace.length > 0 ? { trace } : {}),
+      ...(conditions.length > 0 ? { conditions } : {}),
+      ...(validationBlocker ? { validationBlocker } : {}),
+      ...(remediation ? { remediation } : {}),
+      ...(reason ? { reason } : {}),
+    });
+  }
+
+  return { ok: true, verdictsById };
 }
 
 export function discoverSecondOpinionBin({ llmBin = null, env = process.env } = {}) {
@@ -558,6 +900,147 @@ function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS, cwd =
   });
 }
 
+export async function invokeIsolatedSecondOpinion({
+  binPath,
+  preset,
+  fullPrompt,
+  leakLabel,
+  timeoutMs,
+  commandRunner,
+}) {
+  // Fail-closed pre-send leak guard BEFORE creating any temporary directory or file
+  assertSecretSafePayload(fullPrompt, leakLabel);
+
+  const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaira-llm-iso-'));
+  const promptFile = path.join(isolatedDir, 'prompt.txt');
+
+  try {
+    fs.writeFileSync(promptFile, fullPrompt, { encoding: 'utf8', mode: 0o600 });
+    const resolvedBin = path.isAbsolute(binPath) || !fs.existsSync(binPath) ? binPath : path.resolve(binPath);
+    const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
+    const args = [
+      resolvedBin,
+      '--preset',
+      preset,
+      '--prompt-file',
+      promptFile,
+      '--cwd',
+      isolatedDir,
+      '--max-bytes',
+      String(getPresetMaxBytes(preset)),
+      '--timeout',
+      String(timeoutSec),
+    ];
+
+    return await commandRunner(process.execPath, args, { timeoutMs, cwd: isolatedDir });
+  } finally {
+    fs.rmSync(isolatedDir, { recursive: true, force: true });
+  }
+}
+
+function sortCandidatesForVerification(candidates) {
+  return [...candidates].sort((a, b) => {
+    const confDiff = (CONFIDENCE_RANK[b.confidence] || 0) - (CONFIDENCE_RANK[a.confidence] || 0);
+    if (confDiff !== 0) return confDiff;
+    const blastDiff = Number(b.blastScore || 0) - Number(a.blastScore || 0);
+    if (blastDiff !== 0) return blastDiff;
+    const traceDiff = (Array.isArray(b.trace) && b.trace.length > 0 ? 1 : 0) - (Array.isArray(a.trace) && a.trace.length > 0 ? 1 : 0);
+    if (traceDiff !== 0) return traceDiff;
+    return (
+      String(a.file).localeCompare(String(b.file)) ||
+      Number(a.line) - Number(b.line) ||
+      String(a.ruleId).localeCompare(String(b.ruleId))
+    );
+  });
+}
+
+function buildNeedsValidationFinding(candidate, validationBlocker, llmMeta) {
+  return {
+    ...candidate,
+    level: 'note',
+    advisory: true,
+    verdict: 'needs_validation',
+    validationBlocker: validationBlocker || {
+      missingFact: 'unverified_preconditions',
+      verificationPlan: 'Verify candidate preconditions and entrypoint-to-sink path locally.',
+    },
+    ...(candidate.suggestedFix ? { remediation: candidate.suggestedFix } : {}),
+    llmMeta,
+  };
+}
+
+function applyVerdictToCandidate(candidate, verdictEntry, llmMeta) {
+  if (!verdictEntry) {
+    return {
+      finding: buildNeedsValidationFinding(
+        candidate,
+        {
+          missingFact: 'verifier_omitted_candidate',
+          verificationPlan: 'Re-run verification or inspect the candidate trace locally.',
+        },
+        llmMeta
+      ),
+      rejected: null,
+    };
+  }
+
+  const trace = verdictEntry.trace && verdictEntry.trace.length > 0 ? verdictEntry.trace : candidate.trace;
+  const conditions =
+    verdictEntry.conditions && verdictEntry.conditions.length > 0
+      ? verdictEntry.conditions
+      : candidate.conditions;
+  const confidence = verdictEntry.confidence || candidate.confidence;
+
+  if (verdictEntry.verdict === 'rejected') {
+    return {
+      finding: null,
+      rejected: {
+        candidateId: candidate.candidateId,
+        ruleId: candidate.ruleId,
+        file: candidate.file,
+        line: candidate.line,
+        ...(candidate.attackClass ? { attackClass: candidate.attackClass } : {}),
+        reason: scrubString(verdictEntry.reason || 'Rejected by independent verifier.'),
+      },
+    };
+  }
+
+  if (verdictEntry.verdict === 'confirmed') {
+    const remediation = verdictEntry.remediation || candidate.suggestedFix;
+    return {
+      finding: {
+        ...candidate,
+        level: 'warning',
+        advisory: true,
+        confidence,
+        verdict: 'confirmed',
+        ...(trace && trace.length > 0 ? { trace } : {}),
+        ...(conditions && conditions.length > 0 ? { conditions } : {}),
+        ...(remediation ? { remediation } : {}),
+        llmMeta,
+      },
+      rejected: null,
+    };
+  }
+
+  return {
+    finding: buildNeedsValidationFinding(
+      {
+        ...candidate,
+        confidence,
+        ...(trace && trace.length > 0 ? { trace } : {}),
+        ...(conditions && conditions.length > 0 ? { conditions } : {}),
+      },
+      verdictEntry.validationBlocker || {
+        missingFact: 'unverified_preconditions',
+        verificationPlan: 'Verify the candidate preconditions and entrypoint-to-sink path locally.',
+      },
+      llmMeta
+    ),
+    rejected: null,
+  };
+}
+
 export async function runSecondOpinionAdapter({
   repoRoot,
   files = [],
@@ -565,8 +1048,15 @@ export async function runSecondOpinionAdapter({
   excludePatterns = [],
   baseRef = null,
   graphSummary = null,
-  preset = 'diff',
+  archetypes = null,
+  surfaceCues = [],
+  agentSurfaceFiles = [],
+  preset = DEFAULT_HUNTER_PRESET,
   effort = null,
+  verifierPreset = null,
+  verifierEffort = null,
+  maxCalls = DEFAULT_MAX_LLM_CALLS,
+  verifierBatchSize = DEFAULT_VERIFIER_BATCH_SIZE,
   minConfidence = 'medium',
   topK = DEFAULT_TOP_K,
   cacheDir = null,
@@ -582,8 +1072,28 @@ export async function runSecondOpinionAdapter({
     err.exitCode = 2;
     throw err;
   }
+  if (verifierEffort && String(verifierEffort).toLowerCase() === 'ultra') {
+    const err = new Error('second-opinion adapter forbids verifierEffort="ultra"');
+    err.exitCode = 2;
+    throw err;
+  }
+  const effectiveMaxCalls = maxCalls === undefined || maxCalls === null ? DEFAULT_MAX_LLM_CALLS : maxCalls;
+  if (!Number.isInteger(effectiveMaxCalls) || effectiveMaxCalls < 1 || effectiveMaxCalls > MAX_LLM_CALLS_CEILING) {
+    const err = new Error(`second-opinion adapter requires maxCalls in 1..${MAX_LLM_CALLS_CEILING}`);
+    err.exitCode = 2;
+    throw err;
+  }
 
-  const effectivePreset = String(preset || 'diff').toLowerCase();
+  const effectivePreset = String(preset || DEFAULT_HUNTER_PRESET).toLowerCase();
+  const effectiveModel = resolvePresetModel(effectivePreset);
+  const effectiveEffort = resolvePresetEffort(effectivePreset, effort);
+  const effectiveVerifierPreset = String(
+    verifierPreset || resolveDefaultVerifierPreset(effectivePreset)
+  ).toLowerCase();
+  const effectiveVerifierModel = resolvePresetModel(effectiveVerifierPreset);
+  const effectiveVerifierEffort = resolveVerifierEffort(effectiveVerifierPreset, verifierEffort);
+  const effectiveBatchSize = Math.max(1, Number(verifierBatchSize) || DEFAULT_VERIFIER_BATCH_SIZE);
+
   const explicitDiffScope = Boolean(baseRef);
   let resolvedDiffFiles = [];
   if (Array.isArray(diffFiles)) {
@@ -597,8 +1107,20 @@ export async function runSecondOpinionAdapter({
         dryRun: Boolean(dryRun),
         cached: false,
         findings: [],
+        rejectedCandidates: [],
         warnings: [`second-opinion diff lookup failed for --base ${baseRef}`],
-        llmMeta: { preset: effectivePreset, scopeMode: 'diff', cacheHit: false },
+        llmMeta: {
+          preset: effectivePreset,
+          model: effectiveModel,
+          effort: effectiveEffort,
+          verifierPreset: effectiveVerifierPreset,
+          verifierModel: effectiveVerifierModel,
+          verifierEffort: effectiveVerifierEffort,
+          scopeMode: 'diff',
+          cacheHit: false,
+          callsUsed: 0,
+          maxCalls: effectiveMaxCalls,
+        },
       };
     }
     resolvedDiffFiles = diffLookup.files;
@@ -624,6 +1146,9 @@ export async function runSecondOpinionAdapter({
     excludePatterns,
     explicitDiffScope,
     graphSummary,
+    archetypes,
+    surfaceCues,
+    agentSurfaceFiles,
   });
 
   if (packet.sentFiles.size === 0 && !dryRun) {
@@ -633,83 +1158,69 @@ export async function runSecondOpinionAdapter({
       dryRun: false,
       cached: false,
       findings: [],
+      rejectedCandidates: [],
       warnings: [
         explicitDiffScope
           ? `second-opinion skipped: no eligible changed files in diff against ${baseRef}`
           : 'second-opinion skipped: no eligible files to review',
       ],
-      llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, sentFileCount: 0, cacheHit: false },
+      llmMeta: {
+        preset: effectivePreset,
+        model: effectiveModel,
+        effort: effectiveEffort,
+        verifierPreset: effectiveVerifierPreset,
+        verifierModel: effectiveVerifierModel,
+        verifierEffort: effectiveVerifierEffort,
+        scopeMode: packet.scopeMode,
+        sentFileCount: 0,
+        cacheHit: false,
+        callsUsed: 0,
+        maxCalls: effectiveMaxCalls,
+        attackPacks: packet.attackPacks,
+      },
     };
   }
 
-  const effectiveModel = resolvePresetModel(effectivePreset);
-  const effectiveEffort = resolvePresetEffort(effectivePreset, effort);
-  const cacheKey = computeLlmCacheKey({
+  const hunterCacheKey = computeLlmCacheKey({
+    stage: 'hunter',
     preset: effectivePreset,
     model: effectiveModel,
     effort: effectiveEffort,
     minConfidence,
-    promptTemplateHash: PROMPT_TEMPLATE_HASH,
+    promptTemplateHash: HUNTER_PROMPT_TEMPLATE_HASH,
     contextPacketHash: packet.hash,
   });
 
   const effectiveCacheDir = cacheDir || path.join(repoRoot, '.kaira-audit', 'cache', 'llm');
 
   if (dryRun) {
-    const dryCached = !noCache ? readLlmCache(effectiveCacheDir, cacheKey, { ttlDays: cacheTtlDays }) : null;
+    const dryCached = !noCache ? readLlmCache(effectiveCacheDir, hunterCacheKey, { ttlDays: cacheTtlDays }) : null;
     return {
       tool: SECOND_OPINION_TOOL_ID,
       status: 'ok',
       dryRun: true,
       cached: Boolean(dryCached),
       findings: [],
+      rejectedCandidates: [],
       warnings: [],
       llmMeta: {
         preset: effectivePreset,
         model: effectiveModel,
         effort: effectiveEffort,
+        verifierPreset: effectiveVerifierPreset,
+        verifierModel: effectiveVerifierModel,
+        verifierEffort: effectiveVerifierEffort,
         scopeMode: packet.scopeMode,
         packetBytes: packet.bytes,
         sentFileCount: packet.sentFiles.size,
-        cacheKey,
+        cacheKey: hunterCacheKey,
         cacheHit: Boolean(dryCached),
+        callsUsed: 0,
+        maxCalls: effectiveMaxCalls,
+        attackPacks: packet.attackPacks,
+        independentContext: true,
       },
     };
-  }
-
-  if (!noCache) {
-    const cached = readLlmCache(effectiveCacheDir, cacheKey, { ttlDays: cacheTtlDays });
-    if (cached && Array.isArray(cached.findings)) {
-      const cachedMeta = {
-        ...(cached.llmMeta || {}),
-        preset: effectivePreset,
-        model: effectiveModel,
-        effort: effectiveEffort,
-        scopeMode: packet.scopeMode,
-        cached: true,
-        cacheHit: true,
-        cacheKey,
-      };
-      return {
-        tool: SECOND_OPINION_TOOL_ID,
-        status: 'ok',
-        dryRun: false,
-        cached: true,
-        findings: cached.findings.map((f) => ({
-          ...f,
-          llmMeta: {
-            ...(f.llmMeta || {}),
-            preset: effectivePreset,
-            model: effectiveModel,
-            effort: effectiveEffort,
-            scopeMode: packet.scopeMode,
-            cacheHit: true,
-          },
-        })),
-        warnings: [],
-        llmMeta: cachedMeta,
-      };
-    }
   }
 
   const binPath =
@@ -723,36 +1234,50 @@ export async function runSecondOpinionAdapter({
       dryRun: false,
       cached: false,
       findings: [],
+      rejectedCandidates: [],
       warnings: ['second-opinion binary not found; skipping LLM advisory review'],
-      llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
+      llmMeta: {
+        preset: effectivePreset,
+        model: effectiveModel,
+        effort: effectiveEffort,
+        verifierPreset: effectiveVerifierPreset,
+        verifierModel: effectiveVerifierModel,
+        verifierEffort: effectiveVerifierEffort,
+        scopeMode: packet.scopeMode,
+        cacheKey: hunterCacheKey,
+        cacheHit: false,
+        callsUsed: 0,
+        maxCalls: effectiveMaxCalls,
+        attackPacks: packet.attackPacks,
+      },
     };
   }
 
-  const fullPrompt = `${PROMPT_TEMPLATE_V1}\n\n${packet.text}`;
-  assertSecretSafePayload(fullPrompt, 'second-opinion-prompt-file');
+  let callsUsed = 0;
+  let hunterCacheHit = false;
+  let hunterFindings = null;
+  const warnings = [];
 
-  const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaira-llm-iso-'));
-  const promptFile = path.join(isolatedDir, 'prompt.txt');
+  if (!noCache) {
+    const cachedHunter = readLlmCache(effectiveCacheDir, hunterCacheKey, { ttlDays: cacheTtlDays });
+    if (cachedHunter && Array.isArray(cachedHunter.findings)) {
+      hunterCacheHit = true;
+      hunterFindings = cachedHunter.findings;
+    }
+  }
 
-  try {
-    fs.writeFileSync(promptFile, fullPrompt, { encoding: 'utf8', mode: 0o600 });
-    const resolvedBin = path.isAbsolute(binPath) || !fs.existsSync(binPath) ? binPath : path.resolve(binPath);
-    const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
-    const args = [
-      resolvedBin,
-      '--preset',
-      effectivePreset,
-      '--prompt-file',
-      promptFile,
-      '--cwd',
-      isolatedDir,
-      '--max-bytes',
-      String(getPresetMaxBytes(effectivePreset)),
-      '--timeout',
-      String(timeoutSec),
-    ];
+  if (!hunterFindings) {
+    const fullHunterPrompt = `${HUNTER_PROMPT_TEMPLATE_V2}\n\n${packet.text}`;
+    const runResult = await invokeIsolatedSecondOpinion({
+      binPath,
+      preset: effectivePreset,
+      fullPrompt: fullHunterPrompt,
+      leakLabel: 'second-opinion-prompt-file',
+      timeoutMs,
+      commandRunner,
+    });
+    callsUsed += 1;
 
-    const runResult = await commandRunner(process.execPath, args, { timeoutMs, cwd: isolatedDir });
     if (!runResult || runResult.status !== 0 || runResult.timedOut) {
       return {
         tool: SECOND_OPINION_TOOL_ID,
@@ -760,61 +1285,283 @@ export async function runSecondOpinionAdapter({
         dryRun: false,
         cached: false,
         findings: [],
+        rejectedCandidates: [],
         warnings: [
           `second-opinion degraded (status=${runResult ? runResult.status : 'unknown'}): ${scrubString(String((runResult && runResult.stderr) || 'execution failed'))}`,
         ],
-        llmMeta: { preset: effectivePreset, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
+        llmMeta: {
+          preset: effectivePreset,
+          model: effectiveModel,
+          effort: effectiveEffort,
+          verifierPreset: effectiveVerifierPreset,
+          verifierModel: effectiveVerifierModel,
+          verifierEffort: effectiveVerifierEffort,
+          scopeMode: packet.scopeMode,
+          cacheKey: hunterCacheKey,
+          cacheHit: false,
+          callsUsed,
+          maxCalls: effectiveMaxCalls,
+          attackPacks: packet.attackPacks,
+        },
       };
     }
 
-    const parsed = parseAndGroundLlmResponse(runResult.stdout, packet.sentFiles, {
+    const parsedHunter = parseAndGroundLlmResponse(runResult.stdout, packet.sentFiles, {
       minConfidence,
       preset: effectivePreset,
       effort: effectiveEffort,
       scopeMode: packet.scopeMode,
       cacheHit: false,
     });
-    if (!parsed.ok) {
+    if (!parsedHunter.ok) {
       return {
         tool: SECOND_OPINION_TOOL_ID,
         status: 'warning',
         dryRun: false,
         cached: false,
         findings: [],
-        warnings: [`second-opinion parse degraded: ${parsed.reason}`],
-        llmMeta: { preset: effectivePreset, model: effectiveModel, effort: effectiveEffort, scopeMode: packet.scopeMode, cacheKey, cacheHit: false },
+        rejectedCandidates: [],
+        warnings: [`second-opinion parse degraded: ${parsedHunter.reason}`],
+        llmMeta: {
+          preset: effectivePreset,
+          model: effectiveModel,
+          effort: effectiveEffort,
+          verifierPreset: effectiveVerifierPreset,
+          verifierModel: effectiveVerifierModel,
+          verifierEffort: effectiveVerifierEffort,
+          scopeMode: packet.scopeMode,
+          cacheKey: hunterCacheKey,
+          cacheHit: false,
+          callsUsed,
+          maxCalls: effectiveMaxCalls,
+          attackPacks: packet.attackPacks,
+        },
       };
     }
+    hunterFindings = parsedHunter.findings;
 
+    if (!noCache) {
+      writeLlmCache(effectiveCacheDir, hunterCacheKey, {
+        stage: 'hunter',
+        findings: hunterFindings,
+      });
+    }
+  }
+
+  if (hunterFindings.length === 0) {
+    const zeroVerdicts = { confirmed: 0, needs_validation: 0, rejected: 0 };
     const llmMeta = {
       preset: effectivePreset,
       model: effectiveModel,
       effort: effectiveEffort,
+      verifierPreset: effectiveVerifierPreset,
+      verifierModel: effectiveVerifierModel,
+      verifierEffort: effectiveVerifierEffort,
       scopeMode: packet.scopeMode,
       packetBytes: packet.bytes,
       sentFileCount: packet.sentFiles.size,
-      cacheKey,
-      cached: false,
-      cacheHit: false,
+      cacheKey: hunterCacheKey,
+      cached: hunterCacheHit,
+      cacheHit: hunterCacheHit,
+      hunterCacheHit,
+      verifierCacheHits: 0,
+      callsUsed,
+      maxCalls: effectiveMaxCalls,
+      attackPacks: packet.attackPacks,
+      independentContext: true,
+      verdicts: zeroVerdicts,
     };
-
-    if (!noCache) {
-      writeLlmCache(effectiveCacheDir, cacheKey, {
-        findings: parsed.findings,
-        llmMeta,
-      });
-    }
-
     return {
       tool: SECOND_OPINION_TOOL_ID,
       status: 'ok',
       dryRun: false,
-      cached: false,
-      findings: parsed.findings,
-      warnings: [],
+      cached: hunterCacheHit,
+      findings: [],
+      rejectedCandidates: [],
+      warnings,
       llmMeta,
     };
-  } finally {
-    fs.rmSync(isolatedDir, { recursive: true, force: true });
   }
+
+  // Stage 2: Priority-sorted Independent Verifier batches
+  const sortedCandidates = sortCandidatesForVerification(hunterFindings);
+  const maxVerifierBatches = Math.max(0, effectiveMaxCalls - 1);
+  const maxVerifiableCount = maxVerifierBatches * effectiveBatchSize;
+  const toVerify = sortedCandidates.slice(0, maxVerifiableCount);
+  const overflow = sortedCandidates.slice(maxVerifiableCount);
+
+  let verifierCacheHits = 0;
+  const verdictResultsByCandidateId = new Map();
+
+  for (let i = 0; i < toVerify.length; i += effectiveBatchSize) {
+    const batch = toVerify.slice(i, i + effectiveBatchSize);
+    const verifierPacket = buildVerifierPacket({
+      repoRoot,
+      candidates: batch,
+      verifierPreset: effectiveVerifierPreset,
+      excludePatterns,
+    });
+    const verifierCacheKey = computeLlmCacheKey({
+      stage: 'verifier',
+      preset: effectiveVerifierPreset,
+      model: effectiveVerifierModel,
+      effort: effectiveVerifierEffort,
+      minConfidence,
+      promptTemplateHash: VERIFIER_PROMPT_TEMPLATE_HASH,
+      contextPacketHash: verifierPacket.hash,
+    });
+
+    let batchVerdictsMap = null;
+    if (!noCache) {
+      const cachedBatch = readLlmCache(effectiveCacheDir, verifierCacheKey, { ttlDays: cacheTtlDays });
+      if (cachedBatch && Array.isArray(cachedBatch.verdicts)) {
+        verifierCacheHits += 1;
+        batchVerdictsMap = new Map();
+        for (const item of cachedBatch.verdicts) {
+          if (item && item.candidateId) batchVerdictsMap.set(item.candidateId, item);
+        }
+      }
+    }
+
+    if (!batchVerdictsMap) {
+      if (callsUsed >= effectiveMaxCalls) {
+        for (const cand of batch) {
+          verdictResultsByCandidateId.set(cand.candidateId, {
+            candidateId: cand.candidateId,
+            verdict: 'needs_validation',
+            validationBlocker: {
+              missingFact: 'verifier_budget_cap',
+              verificationPlan: 'Increase llm.maxCalls (up to 5) or narrow diff scope to verify this candidate.',
+            },
+          });
+        }
+        continue;
+      }
+
+      const fullVerifierPrompt = `${VERIFIER_PROMPT_TEMPLATE_V2}\n\n${verifierPacket.text}`;
+      const verRun = await invokeIsolatedSecondOpinion({
+        binPath,
+        preset: effectiveVerifierPreset,
+        fullPrompt: fullVerifierPrompt,
+        leakLabel: 'second-opinion-verifier-prompt-file',
+        timeoutMs,
+        commandRunner,
+      });
+      callsUsed += 1;
+
+      if (!verRun || verRun.status !== 0 || verRun.timedOut) {
+        warnings.push(
+          `second-opinion verifier degraded (status=${verRun ? verRun.status : 'unknown'}): ${scrubString(String((verRun && verRun.stderr) || 'execution failed'))}`
+        );
+        for (const cand of batch) {
+          verdictResultsByCandidateId.set(cand.candidateId, {
+            candidateId: cand.candidateId,
+            verdict: 'needs_validation',
+            validationBlocker: {
+              missingFact: 'verifier_unavailable',
+              verificationPlan: 'Inspect the candidate trace locally or re-run with a reachable independent verifier.',
+            },
+          });
+        }
+        continue;
+      }
+
+      const parsedVer = parseVerifierResponse(verRun.stdout, verifierPacket.slicedFiles);
+      if (!parsedVer.ok) {
+        warnings.push(`second-opinion verifier parse degraded: ${parsedVer.reason}`);
+        for (const cand of batch) {
+          verdictResultsByCandidateId.set(cand.candidateId, {
+            candidateId: cand.candidateId,
+            verdict: 'needs_validation',
+            validationBlocker: {
+              missingFact: 'verifier_unavailable',
+              verificationPlan: 'Inspect the candidate trace locally or re-run with valid JSON verifier output.',
+            },
+          });
+        }
+        continue;
+      }
+
+      batchVerdictsMap = parsedVer.verdictsById;
+      if (!noCache) {
+        writeLlmCache(effectiveCacheDir, verifierCacheKey, {
+          stage: 'verifier',
+          verdicts: Array.from(batchVerdictsMap.values()),
+        });
+      }
+    }
+
+    for (const cand of batch) {
+      verdictResultsByCandidateId.set(cand.candidateId, batchVerdictsMap.get(cand.candidateId) || null);
+    }
+  }
+
+  for (const cand of overflow) {
+    verdictResultsByCandidateId.set(cand.candidateId, {
+      candidateId: cand.candidateId,
+      verdict: 'needs_validation',
+      validationBlocker: {
+        missingFact: 'verifier_budget_cap',
+        verificationPlan: 'Increase llm.maxCalls (up to 5) or narrow diff scope to verify this candidate.',
+      },
+    });
+  }
+
+  const allCached = callsUsed === 0;
+  const baseLlmMeta = {
+    preset: effectivePreset,
+    model: effectiveModel,
+    effort: effectiveEffort,
+    verifierPreset: effectiveVerifierPreset,
+    verifierModel: effectiveVerifierModel,
+    verifierEffort: effectiveVerifierEffort,
+    scopeMode: packet.scopeMode,
+    packetBytes: packet.bytes,
+    sentFileCount: packet.sentFiles.size,
+    cacheKey: hunterCacheKey,
+    cached: allCached,
+    cacheHit: allCached,
+    hunterCacheHit,
+    verifierCacheHits,
+    callsUsed,
+    maxCalls: effectiveMaxCalls,
+    attackPacks: packet.attackPacks,
+    independentContext: true,
+  };
+
+  const finalFindings = [];
+  const rejectedCandidates = [];
+  const verdictCounts = { confirmed: 0, needs_validation: 0, rejected: 0 };
+
+  for (const cand of sortedCandidates) {
+    const verdictEntry = verdictResultsByCandidateId.get(cand.candidateId) || null;
+    const mapped = applyVerdictToCandidate(cand, verdictEntry, baseLlmMeta);
+    if (mapped.rejected) {
+      verdictCounts.rejected += 1;
+      rejectedCandidates.push(mapped.rejected);
+    } else if (mapped.finding) {
+      if (mapped.finding.verdict === 'confirmed') verdictCounts.confirmed += 1;
+      else verdictCounts.needs_validation += 1;
+      finalFindings.push(mapped.finding);
+    }
+  }
+
+  const llmMeta = {
+    ...baseLlmMeta,
+    verdicts: verdictCounts,
+  };
+  for (const f of finalFindings) {
+    f.llmMeta = llmMeta;
+  }
+
+  return {
+    tool: SECOND_OPINION_TOOL_ID,
+    status: 'ok',
+    dryRun: false,
+    cached: allCached,
+    findings: finalFindings,
+    rejectedCandidates,
+    warnings,
+    llmMeta,
+  };
 }

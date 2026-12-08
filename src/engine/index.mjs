@@ -63,10 +63,24 @@ export {
 } from './llm-cache.mjs';
 export {
   SECOND_OPINION_TOOL_ID,
+  MAX_LLM_FINDINGS,
+  DEFAULT_MAX_LLM_CALLS,
+  MAX_LLM_CALLS_CEILING,
+  DEFAULT_HUNTER_PRESET,
+  DEFAULT_VERIFIER_PRESET,
+  DEFAULT_VERIFIER_BATCH_SIZE,
   LLM_RULE_TAXONOMY,
+  TRACE_STEP_KINDS,
+  CONDITION_KINDS,
+  VERIFICATION_VERDICTS,
   isPreSendDeniedPath,
+  resolveDefaultVerifierPreset,
+  resolveVerifierEffort,
   assembleScrubbedContextPacket,
   parseAndGroundLlmResponse,
+  buildVerifierPacket,
+  parseVerifierResponse,
+  invokeIsolatedSecondOpinion,
   discoverSecondOpinionBin,
   runSecondOpinionAdapter,
 } from './adapters/second-opinion.mjs';
@@ -96,6 +110,10 @@ export {
   ATTACK_PACK_BY_ID,
   selectApplicableAttackPacks,
 } from './attack-packs/catalog.mjs';
+export {
+  ATTACK_PACK_CHECKLISTS,
+  buildArchetypeAttackChecklist,
+} from './attack-packs/checklists.mjs';
 export {
   LEDGER_SCHEMA_VERSION,
   COVERAGE_STATUSES,

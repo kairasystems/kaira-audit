@@ -217,6 +217,7 @@ export function applyBaselineAndWaivers(findings, options = {}) {
 
 export function evaluatePolicy(findings, options = {}) {
   const failOn = String(options.failOn || 'error').toLowerCase();
+  const failOnConfirmedLlm = Boolean(options.failOnConfirmedLlm);
   const threshold = LEVEL_RANK[failOn] !== undefined ? LEVEL_RANK[failOn] : LEVEL_RANK.error;
   const expiredWaivers = (options.expiredWaivers || []).filter(
     (entry) => !(entry && entry.finding && entry.finding.advisory === true)
@@ -225,9 +226,15 @@ export function evaluatePolicy(findings, options = {}) {
 
   const unwaivedInHeadSecrets = [];
   const blockingFindings = [];
+  const confirmedLlmFindings = [];
 
   for (const f of findings || []) {
-    if (f.advisory === true) continue;
+    if (f.advisory === true) {
+      if (failOnConfirmedLlm && !f.suppressed && f.verdict === 'confirmed') {
+        confirmedLlmFindings.push(f);
+      }
+      continue;
+    }
     if (isSecretFinding(f) && f.in_head !== false && !f.suppressed) {
       unwaivedInHeadSecrets.push(f);
       continue;
@@ -249,6 +256,9 @@ export function evaluatePolicy(findings, options = {}) {
   if (blockingFindings.length > 0) {
     reasons.push(`${blockingFindings.length} new/active finding(s) at or above --fail-on ${failOn}`);
   }
+  if (confirmedLlmFindings.length > 0) {
+    reasons.push(`${confirmedLlmFindings.length} unsuppressed confirmed LLM finding(s) (--fail-on-confirmed-llm)`);
+  }
 
   return {
     exitCode: reasons.length > 0 ? 1 : 0,
@@ -256,6 +266,7 @@ export function evaluatePolicy(findings, options = {}) {
     blockingFindings,
     unwaivedInHeadSecrets,
     expiredWaivers,
+    confirmedLlmFindings,
   };
 }
 

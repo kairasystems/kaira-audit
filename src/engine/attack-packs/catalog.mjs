@@ -110,6 +110,16 @@ function normalizeFileList(files) {
     .filter(Boolean);
 }
 
+export function normalizeArchetypeList(archetypes) {
+  if (Array.isArray(archetypes)) {
+    return archetypes.map((a) => String(a).trim().toLowerCase()).filter(Boolean);
+  }
+  if (archetypes && typeof archetypes === 'object' && Array.isArray(archetypes.archetypes)) {
+    return archetypes.archetypes.map((a) => String(a).trim().toLowerCase()).filter(Boolean);
+  }
+  return [];
+}
+
 /**
  * Deterministically classifies the 8 canonical attack packs into applicable vs notApplicable
  * from Repo Archetype, surface cues, repository files, and discovered agent-surface artifacts.
@@ -120,9 +130,7 @@ export function selectApplicableAttackPacks({
   files = [],
   agentSurfaceFiles = [],
 } = {}) {
-  const archSet = new Set(
-    (Array.isArray(archetypes) ? archetypes : []).map((a) => String(a).trim().toLowerCase())
-  );
+  const archSet = new Set(normalizeArchetypeList(archetypes));
   const cueSet = new Set(
     (Array.isArray(surfaceCues) ? surfaceCues : []).map((c) => String(c).trim().toLowerCase())
   );

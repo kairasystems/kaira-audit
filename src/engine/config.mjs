@@ -178,22 +178,43 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     if (parsed.llm.effort !== undefined && String(parsed.llm.effort).toLowerCase() === 'ultra') {
       throw new ConfigValidationError(`Forbidden llm.effort "ultra" in ${filePath}`);
     }
+    if (parsed.llm.verifierEffort !== undefined && String(parsed.llm.verifierEffort).toLowerCase() === 'ultra') {
+      throw new ConfigValidationError(`Forbidden llm.verifierEffort "ultra" in ${filePath}`);
+    }
+    const validPresets = new Set([
+      'diff',
+      'fast',
+      'deep',
+      'triage',
+      'claude-fast',
+      'claude-deep',
+      'claude-opus',
+      'codex',
+      'claude',
+    ]);
     if (parsed.llm.preset !== undefined) {
-      const validPresets = new Set([
-        'diff',
-        'fast',
-        'deep',
-        'triage',
-        'claude-fast',
-        'claude-deep',
-        'claude-opus',
-        'codex',
-        'claude',
-      ]);
       if (!validPresets.has(String(parsed.llm.preset))) {
         throw new ConfigValidationError(`Invalid llm.preset "${parsed.llm.preset}" in ${filePath}`);
       }
       llm.preset = parsed.llm.preset;
+    }
+    if (parsed.llm.verifierPreset !== undefined) {
+      if (!validPresets.has(String(parsed.llm.verifierPreset))) {
+        throw new ConfigValidationError(`Invalid llm.verifierPreset "${parsed.llm.verifierPreset}" in ${filePath}`);
+      }
+      llm.verifierPreset = parsed.llm.verifierPreset;
+    }
+    if (parsed.llm.maxCalls !== undefined) {
+      if (!Number.isInteger(parsed.llm.maxCalls) || parsed.llm.maxCalls < 1 || parsed.llm.maxCalls > 5) {
+        throw new ConfigValidationError(`Invalid llm.maxCalls "${parsed.llm.maxCalls}" in ${filePath}: expected integer 1..5`);
+      }
+      llm.maxCalls = parsed.llm.maxCalls;
+    }
+    if (parsed.llm.failOnConfirmed !== undefined) {
+      if (typeof parsed.llm.failOnConfirmed !== 'boolean') {
+        throw new ConfigValidationError(`Invalid llm.failOnConfirmed in ${filePath}: expected boolean`);
+      }
+      llm.failOnConfirmed = parsed.llm.failOnConfirmed;
     }
     if (parsed.llm.minConfidence !== undefined) {
       if (!['low', 'medium', 'high'].includes(String(parsed.llm.minConfidence))) {

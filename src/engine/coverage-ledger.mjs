@@ -5,6 +5,7 @@ import { ATTACK_PACKS, selectApplicableAttackPacks } from './attack-packs/catalo
 import { isTestFile } from './graph/parsers.mjs';
 import { isWindowsReservedDeviceName } from './json-safety.mjs';
 import { LEDGER_SCHEMA_VERSION, assertValidCoverageLedger } from './ledger-validator.mjs';
+import { scrubString } from './redaction.mjs';
 
 const MAX_STARTING_PATHS = 25;
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
@@ -110,7 +111,11 @@ function selectPackStartingPaths(packId, { repoFilePaths, graphFiles, entrypoint
 function findingMatchesPack(finding, pack, startingPathSet) {
   const ruleId = String(finding.ruleId || '');
   const adapterId = String(finding.adapterId || '');
-  const path = normalizePosixPath(finding.path || '');
+  const path = normalizePosixPath(finding.path || finding.file || '');
+
+  if (finding.attackClass === pack.id) {
+    return true;
+  }
 
   const ruleMatch = pack.staticRulePrefixes.some((prefix) => ruleId.startsWith(prefix));
   if (ruleMatch) {
@@ -120,8 +125,28 @@ function findingMatchesPack(finding, pack, startingPathSet) {
     return true;
   }
 
-  if (path && startingPathSet.has(path) && pack.staticAdapters.includes(adapterId)) {
+  if (path && startingPathSet.has(path) && (pack.staticAdapters.includes(adapterId) || adapterId === 'second-opinion')) {
     return true;
+  }
+  if (Array.isArray(finding.trace)) {
+    for (const step of finding.trace) {
+      const stepPath = normalizePosixPath(step && step.file);
+      if (stepPath && startingPathSet.has(stepPath)) return true;
+    }
+  }
+  return false;
+}
+
+function itemMatchesPackForLlm(item, pack, startingPathSet) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.attackClass) return item.attackClass === pack.id;
+  const itemPath = normalizePosixPath(item.path || item.file || '');
+  if (itemPath && startingPathSet.has(itemPath)) return true;
+  if (Array.isArray(item.trace)) {
+    for (const step of item.trace) {
+      const stepPath = normalizePosixPath(step && step.file);
+      if (stepPath && startingPathSet.has(stepPath)) return true;
+    }
   }
   return false;
 }
@@ -194,6 +219,8 @@ export async function buildCoverageLedger(context = {}) {
   const executedSet = new Set(context.executedAdapters || []);
   const failedSet = new Set(context.failedAdapters || []);
   const findings = Array.isArray(context.findings) ? context.findings : [];
+  const llmResult = context.llmResult && typeof context.llmResult === 'object' ? context.llmResult : null;
+  const rejectedCandidates = Array.isArray(llmResult?.rejectedCandidates) ? llmResult.rejectedCandidates : [];
 
   const priorById = new Map();
   if (context.priorLedger && Array.isArray(context.priorLedger.units)) {
@@ -244,14 +271,27 @@ export async function buildCoverageLedger(context = {}) {
     const startingPaths = Object.keys(startingPathHashes).sort((a, b) => a.localeCompare(b));
     const startingPathSet = new Set(startingPaths);
 
+    const matchingFindings = findings.filter((f) => findingMatchesPack(f, pack, startingPathSet));
+    const staticMatches = matchingFindings.filter((f) => f.adapterId !== 'second-opinion');
+    const llmMatches = matchingFindings.filter(
+      (f) => f.adapterId === 'second-opinion' && itemMatchesPackForLlm(f, pack, startingPathSet)
+    );
+    const llmRejected = rejectedCandidates.filter((rc) => itemMatchesPackForLlm(rc, pack, startingPathSet));
+
     const matchedFingerprints = Array.from(
       new Set(
-        findings
-          .filter((f) => findingMatchesPack(f, pack, startingPathSet))
+        [...staticMatches, ...llmMatches]
           .map((f) => f.fingerprint || (f.partialFingerprints && f.partialFingerprints['kaira/v1']))
           .filter((fp) => typeof fp === 'string' && SHA256_HEX_RE.test(fp))
       )
     ).sort((a, b) => a.localeCompare(b));
+
+    const llmCounts = {
+      confirmed: llmMatches.filter((f) => f.verdict === 'confirmed').length,
+      needs_validation: llmMatches.filter((f) => f.verdict !== 'confirmed').length,
+      rejected: llmRejected.length,
+    };
+    const hasLlmForUnit = llmCounts.confirmed + llmCounts.needs_validation + llmCounts.rejected > 0;
 
     const hasExecutedStatic = pack.staticAdapters.some((id) => executedSet.has(id));
     const hasFailedStatic = pack.staticAdapters.some((id) => failedSet.has(id));
@@ -260,10 +300,16 @@ export async function buildCoverageLedger(context = {}) {
     let evidenceKind = 'none';
     let note = 'Awaiting deeper audit coverage.';
 
-    if (matchedFingerprints.length > 0) {
+    if (staticMatches.length > 0 || llmCounts.needs_validation > 0) {
       status = 'candidate';
-      evidenceKind = 'static-rules';
-      note = `${matchedFingerprints.length} static candidate finding(s) mapped to ${pack.id}.`;
+      evidenceKind = hasLlmForUnit ? 'llm-verified' : 'static-rules';
+      note = hasLlmForUnit
+        ? `${matchedFingerprints.length} candidate finding(s) (${llmCounts.confirmed} confirmed, ${llmCounts.needs_validation} needs_validation) mapped to ${pack.id}.`
+        : `${matchedFingerprints.length} static candidate finding(s) mapped to ${pack.id}.`;
+    } else if (llmCounts.confirmed > 0 || llmCounts.rejected > 0) {
+      status = 'covered';
+      evidenceKind = 'llm-verified';
+      note = `LLM verification completed for ${pack.id} (${llmCounts.confirmed} confirmed, ${llmCounts.rejected} rejected).`;
     } else if (hasFailedStatic && !hasExecutedStatic) {
       status = 'blocked';
       evidenceKind = 'none';
@@ -285,6 +331,7 @@ export async function buildCoverageLedger(context = {}) {
       evidenceKind,
       priorStatus: 'new',
       findingFingerprints: matchedFingerprints,
+      ...(hasLlmForUnit ? { llmVerdicts: llmCounts } : {}),
       note,
     };
 
@@ -314,6 +361,22 @@ export async function buildCoverageLedger(context = {}) {
         u.evidenceKind === 'static-rules'
     );
 
+  const llmMetaVerdicts = llmResult?.llmMeta?.verdicts || null;
+  const hasLlmVerdicts = Boolean(llmMetaVerdicts || rejectedCandidates.length > 0);
+  const sanitizedRejected = rejectedCandidates
+    .map((rc) => {
+      const file = normalizePosixPath(rc?.file);
+      if (!isSafeRepoPath(file)) return null;
+      return {
+        ruleId: scrubString(String(rc.ruleId || 'llm/general-advisory')),
+        file,
+        line: Number.isInteger(rc.line) && rc.line > 0 ? rc.line : 1,
+        ...(rc.attackClass ? { attackClass: rc.attackClass } : {}),
+        reason: scrubString(String(rc.reason || 'Rejected by independent verifier.')),
+      };
+    })
+    .filter(Boolean);
+
   const ledger = {
     schemaVersion: LEDGER_SCHEMA_VERSION,
     completeness: isPartial ? 'partial' : 'complete',
@@ -322,6 +385,16 @@ export async function buildCoverageLedger(context = {}) {
     archetypes,
     surfaceCues,
     summary,
+    ...(hasLlmVerdicts
+      ? {
+          llmVerdicts: {
+            confirmed: Number(llmMetaVerdicts?.confirmed || 0),
+            needs_validation: Number(llmMetaVerdicts?.needs_validation || 0),
+            rejected: Number(llmMetaVerdicts?.rejected ?? sanitizedRejected.length),
+            rejectedCandidates: sanitizedRejected,
+          },
+        }
+      : {}),
     units,
   };
 

@@ -13,6 +13,7 @@ const SAFE_KEY_RE = /^[a-f0-9]{64}$/;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export function computeLlmCacheKey({
+  stage = null,
   preset = 'codex',
   model = null,
   effort = null,
@@ -21,15 +22,16 @@ export function computeLlmCacheKey({
   contextPacketHash = '',
   schemaVersion = LLM_CACHE_SCHEMA_VERSION,
 } = {}) {
-  const input = JSON.stringify({
-    schemaVersion,
-    preset: String(preset || 'codex'),
-    ...(model ? { model: String(model) } : {}),
-    ...(effort ? { effort: String(effort) } : {}),
-    ...(minConfidence ? { minConfidence: String(minConfidence) } : {}),
-    promptTemplateHash: String(promptTemplateHash || ''),
-    contextPacketHash: String(contextPacketHash || ''),
-  });
+  const input = [
+    String(stage || 'default'),
+    String(schemaVersion),
+    String(preset || 'codex'),
+    String(model || ''),
+    String(effort || ''),
+    String(minConfidence || ''),
+    String(promptTemplateHash || ''),
+    String(contextPacketHash || ''),
+  ].join('\0');
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 

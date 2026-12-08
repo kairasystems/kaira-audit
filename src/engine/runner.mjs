@@ -527,7 +527,14 @@ export async function runAudit(options = {}) {
   }
 
   const entrypoints = collectEntrypoints(repoRoot, graph?.files || []);
+  const resolvedArchetypes = Array.isArray(graph?.archetypes?.archetypes)
+    ? graph.archetypes.archetypes
+    : Array.isArray(archetypes)
+      ? archetypes
+      : [];
+  const resolvedSurfaceCues = Array.from(surfaceCuesSet);
   let llmMetaResult = null;
+  let llmRunResult = null;
 
   if (selectedSet.has('second-opinion')) {
     const llmCfg = repoConfig.llm || {};
@@ -554,12 +561,19 @@ export async function runAudit(options = {}) {
       graphSummary: {
         totalFiles: graph?.files?.length || 0,
         totalEdges: graph?.connections?.length || 0,
-        archetypes: graph?.archetypes || [],
+        archetypes: resolvedArchetypes,
+        surfaceCues: resolvedSurfaceCues,
         entrypoints: Array.from(entrypoints).slice(0, 20),
         topHubs,
         existingFindings,
       },
+      archetypes: resolvedArchetypes,
+      surfaceCues: resolvedSurfaceCues,
+      agentSurfaceFiles,
       preset: options.llmPreset || llmCfg.preset || 'diff',
+      verifierPreset: options.llmVerifierPreset || llmCfg.verifierPreset || null,
+      maxCalls: options.llmMaxCalls !== undefined ? options.llmMaxCalls : llmCfg.maxCalls,
+      verifierBatchSize: options.llmVerifierBatchSize,
       minConfidence: options.llmMinConfidence || llmCfg.minConfidence || 'medium',
       topK: options.llmTopK || llmCfg.topK || 8,
       cacheDir: options.llmCacheDir || join(outDir, 'cache', 'llm'),
@@ -570,6 +584,7 @@ export async function runAudit(options = {}) {
       ...(llmAdapterCfg.timeoutMs ? { timeoutMs: llmAdapterCfg.timeoutMs } : {}),
       ...(options.llmCommandRunner ? { commandRunner: options.llmCommandRunner } : {}),
     });
+    llmRunResult = llmRes;
     llmMetaResult = llmRes.llmMeta || null;
     const llmRequiredFail = Boolean(required.has('second-opinion') && llmRes.status !== 'ok');
     if (llmRequiredFail) executionError = true;
@@ -638,12 +653,13 @@ export async function runAudit(options = {}) {
     entrypoints,
     agentSurfaceFiles,
     repoFilePaths,
-    archetypes: graph?.archetypes?.archetypes || archetypes || [],
-    surfaceCues: Array.from(surfaceCuesSet),
+    archetypes: resolvedArchetypes,
+    surfaceCues: resolvedSurfaceCues,
     findings: allFindings,
     executedAdapters,
     failedAdapters,
     priorLedger,
+    llmResult: llmRunResult,
   });
 
   const bundle = await writeAuditBundle(outDir, {
@@ -659,8 +675,10 @@ export async function runAudit(options = {}) {
     },
   });
 
+  const failOnConfirmedLlm = Boolean(options.failOnConfirmedLlm || repoConfig.llm?.failOnConfirmed);
   const policy = evaluatePolicy(allFindings, {
     failOn,
+    failOnConfirmedLlm,
     expiredWaivers: allExpiredWaivers,
   });
 

@@ -4,6 +4,38 @@ import { PRIORITY_MODEL, PRIORITY_TRANSPARENCY_LABEL } from './scoring.mjs';
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 export const SARIF_VERSION = '2.1.0';
 
+function buildSarifCodeFlows(trace) {
+  return [
+    {
+      message: { text: trace.map((s) => s.kind).join(' -> ') },
+      threadFlows: [
+        {
+          locations: trace.map((step, i) => ({
+            nestingLevel: 0,
+            executionOrder: i + 1,
+            kinds: [step.kind],
+            location: {
+              physicalLocation: {
+                artifactLocation: { uri: String(step.file || '').replace(/\\/g, '/') },
+                region: {
+                  startLine: Number.isInteger(step.line) && step.line > 0 ? step.line : 1,
+                },
+              },
+              message: { text: step.description || step.scope || step.kind },
+            },
+            properties: {
+              kaira: {
+                kind: step.kind,
+                ...(step.scope ? { scope: step.scope } : {}),
+              },
+            },
+          })),
+        },
+      ],
+    },
+  ];
+}
+
 function buildResult(finding) {
   const secret = isSecretFinding(finding);
   const uri = String(finding.path || '').replace(/\\/g, '/');
@@ -74,12 +106,22 @@ function buildResult(finding) {
         ...(finding.grounding !== undefined ? { grounding: finding.grounding } : {}),
         ...(finding.rationale !== undefined ? { rationale: finding.rationale } : {}),
         ...(finding.suggestedFix !== undefined ? { suggestedFix: finding.suggestedFix } : {}),
+        ...(finding.verdict !== undefined ? { verdict: finding.verdict } : {}),
+        ...(Array.isArray(finding.trace) && finding.trace.length > 0 ? { trace: finding.trace } : {}),
+        ...(Array.isArray(finding.conditions) && finding.conditions.length > 0 ? { conditions: finding.conditions } : {}),
+        ...(finding.validationBlocker !== undefined ? { validationBlocker: finding.validationBlocker } : {}),
+        ...(finding.remediation !== undefined ? { remediation: finding.remediation } : {}),
+        ...(finding.crossedBoundary !== undefined ? { crossedBoundary: finding.crossedBoundary } : {}),
+        ...(finding.impactedPrincipal !== undefined ? { impactedPrincipal: finding.impactedPrincipal } : {}),
         ...(finding.llmMeta !== undefined ? { llmMeta: finding.llmMeta } : {}),
         ...(finding.expiredWaiver ? { expiredWaiver: finding.expiredWaiver } : {}),
       },
     },
   };
 
+  if (!secret && Array.isArray(finding.trace) && finding.trace.length > 0) {
+    result.codeFlows = buildSarifCodeFlows(finding.trace);
+  }
   if (finding.baselineState) {
     result.baselineState = finding.baselineState;
   }
