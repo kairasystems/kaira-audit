@@ -425,12 +425,14 @@ export async function runAudit(options = {}) {
       adapterId: 'floor-guard',
       toolName: 'kaira-audit/floor-guard',
       executionSuccessful: !fgRequiredFail,
+      skipped: Boolean(fgRes.skipped),
       notifications: fgRes.notifications || [],
       findings: fgRes.findings || [],
     });
   }
 
   // 3b. Built-in git-forensics adapter
+  let headBlobOids = null;
   if (selectedSet.has('git-forensics')) {
     const gfAdapterCfg = (repoConfig.adapters && repoConfig.adapters['git-forensics']) || {};
     const forensicsOpts = {
@@ -444,6 +446,7 @@ export async function runAudit(options = {}) {
       maxCommits: options.maxCommits,
       allRefs: options.allRefs,
     });
+    headBlobOids = gfRes.headBlobOids || null;
     if (gfRes.partialHistory) partialHistory = true;
     const gfRequiredFail = Boolean((gfRes.skippedNonGit || gfRes.failed) && required.has('git-forensics'));
     if (gfRequiredFail) executionError = true;
@@ -451,6 +454,7 @@ export async function runAudit(options = {}) {
       adapterId: 'git-forensics',
       toolName: 'kaira-audit/git-forensics',
       executionSuccessful: !gfRequiredFail,
+      skipped: Boolean(gfRes.skippedNonGit),
       notifications: gfRes.notifications || [],
       findings: gfRes.findings || [],
     });
@@ -464,6 +468,7 @@ export async function runAudit(options = {}) {
     repoRoot,
     profile,
     maxCommits: options.maxCommits ?? repoConfig.forensics?.maxCommits,
+    headBlobOids,
   };
 
   for (const adapter of EXTERNAL_ADAPTERS) {

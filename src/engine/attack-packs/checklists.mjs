@@ -83,11 +83,10 @@ export const ATTACK_PACK_CHECKLISTS = Object.freeze({
   }),
 });
 
-function truncateUtf8Safe(text, maxBytes) {
+export function truncateUtf8Safe(text, maxBytes, suffix = '\n...[truncated]') {
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
   if (maxBytes <= 0) return '';
-  const suffix = '\n...[truncated]';
-  const suffixBytes = Buffer.byteLength(suffix, 'utf8');
+  const suffixBytes = suffix ? Buffer.byteLength(suffix, 'utf8') : 0;
   const limit = Math.max(0, maxBytes - suffixBytes);
   let buf = Buffer.from(text, 'utf8').subarray(0, limit);
   // Avoid splitting a multi-byte UTF-8 sequence at the end
@@ -99,7 +98,7 @@ function truncateUtf8Safe(text, maxBytes) {
     end -= 1;
   }
   buf = buf.subarray(0, end);
-  return `${buf.toString('utf8')}${maxBytes >= suffixBytes ? suffix : ''}`;
+  return `${buf.toString('utf8')}${suffix && maxBytes >= suffixBytes ? suffix : ''}`;
 }
 
 /**

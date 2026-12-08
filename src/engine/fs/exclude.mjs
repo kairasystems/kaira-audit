@@ -67,6 +67,30 @@ export function globMatches(pattern, value) {
 }
 
 export function compileExcludePatterns(input) {
+  if (Array.isArray(input)) {
+    const out = [];
+    const seen = new Set();
+    const strings = [];
+    for (const item of input) {
+      if (typeof item === 'string') {
+        strings.push(item);
+      } else if (item && typeof item === 'object' && typeof item.lower === 'string' && typeof item.useGlob === 'boolean') {
+        if (!seen.has(item.lower)) {
+          seen.add(item.lower);
+          out.push(item);
+        }
+      }
+    }
+    if (strings.length > 0) {
+      for (const compiled of compileExcludePatterns(strings.join('\n'))) {
+        if (!seen.has(compiled.lower)) {
+          seen.add(compiled.lower);
+          out.push(compiled);
+        }
+      }
+    }
+    return out;
+  }
   return parseExcludePatterns(input).map((pattern) => {
     const lower = pattern.toLowerCase();
     const hasGlob = pattern.includes('*') || pattern.includes('?');

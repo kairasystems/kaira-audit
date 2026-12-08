@@ -48,7 +48,7 @@ function shannonEntropy(str) {
   return entropy;
 }
 
-function extractAssignmentLhs(line) {
+export function extractAssignmentLhs(line) {
   const m = /(?:^|[\s,{])(?:export\s+)?(?:const|let|var)?\s*([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*[:=]/.exec(line);
   if (m && SAFE_LHS_RE.test(m[1])) return m[1];
   return null;

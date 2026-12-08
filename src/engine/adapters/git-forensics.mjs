@@ -536,6 +536,12 @@ export const gitForensicsAdapter = {
     for (const f of headFallbackFindings.values()) findings.push(f);
     for (const entry of historicalSecrets.values()) findings.push(entry.finding);
 
-    return { findings, notifications, partialHistory, failed };
+    return {
+      findings,
+      notifications,
+      partialHistory,
+      failed,
+      headBlobOids: new Set(headBlobs.keys()),
+    };
   },
 };

@@ -176,3 +176,24 @@ test('missing optional binary does not enter executedAdapters or mark coverage p
   assert.equal(cloudUnit.status, 'planned');
   assert.equal(cloudUnit.evidenceKind, 'none');
 });
+
+test('non-git skipped floor-guard and git-forensics do not enter executedAdapters or mark packs covered', async (t) => {
+  const nonGitRepo = await mkdtemp(join(tmpdir(), 'kaira-nongit-skip-'));
+  t.after(() => rm(nonGitRepo, { recursive: true, force: true }));
+  await writeFile(join(nonGitRepo, 'Dockerfile'), 'FROM node:20-alpine\n', 'utf8');
+
+  const res = await runAudit({
+    repoRoot: nonGitRepo,
+    outDir: join(nonGitRepo, '.kaira-audit'),
+    profile: 'forensics',
+    skipAdapters: ['graph-ast', 'unicode-smuggle', 'agent-surface', 'secrets', 'gitleaks', 'ast-grep', 'ruff', 'mypy', 'clippy', 'osv-scanner', 'semgrep', 'bandit', 'hygiene-compliance'],
+    pathEnv: '',
+  });
+  assert.equal(res.exitCode, 0);
+  const supplyUnit = res.coverageLedger.units.find((u) => u.attackClass === 'SUPPLY-CHAIN-AND-RELEASE');
+  assert.ok(supplyUnit);
+  assert.equal(supplyUnit.status, 'planned');
+  const dataUnit = res.coverageLedger.units.find((u) => u.attackClass === 'DATA-ISOLATION-AND-LIFECYCLE');
+  assert.ok(dataUnit);
+  assert.equal(dataUnit.status, 'planned');
+});

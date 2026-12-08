@@ -87,6 +87,13 @@ test('gitleaksAdapter builds zero-shell dir/git args, strips raw secrets in RAM,
   assert.equal(normalizedForensics[1].commit_sha, 'deadbeef1234567890');
   assert.equal(normalizedForensics[1].blob_oid, 'blob1234567890');
 
+  const normalizedHeadBlob = gitleaksAdapter.normalize(rawPayload, '', {
+    repoRoot: '/repo',
+    profile: 'forensics',
+    headBlobOids: new Set(['blob1234567890']),
+  });
+  assert.equal(normalizedHeadBlob[1].in_head, true, 'live HEAD blob OID must set in_head: true even with introducing Commit SHA');
+
   const dedupedForensics = deduplicateGitleaksFindings(normalizedForensics, {
     profile: 'forensics',
     gitForensicsFindings: [{ blob_oid: 'blob1234567890', commit_sha: 'deadbeef1234567890', path: 'src/other.js', line: 9 }],

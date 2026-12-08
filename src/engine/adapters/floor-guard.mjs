@@ -48,6 +48,7 @@ export const floorGuardAdapter = {
     if (!top) {
       return {
         findings: [],
+        skipped: true,
         notifications: [{ level: 'note', message: 'floor-guard skipped: target is not a Git repository' }],
       };
     }
@@ -71,6 +72,7 @@ export const floorGuardAdapter = {
     if (trackedDiff === null) {
       return {
         findings: [],
+        skipped: true,
         notifications: [{ level: 'note', message: `floor-guard skipped: could not diff against ${diffTarget}` }],
       };
     }

@@ -237,3 +237,21 @@ test('hygieneComplianceAdapter.run detects vendor/ on disk and flags missing THI
     `expected missing-third-party-notices, got: ${JSON.stringify(res.findings)}`
   );
 });
+
+test('scanHygieneCompliance validates Cargo.toml/pyproject.toml SPDX and flags LICENSE mismatch', () => {
+  const mismatchFindings = scanHygieneCompliance([
+    { path: 'package.json', content: JSON.stringify({ name: 'demo', license: 'Apache-2.0' }) },
+    { path: 'Cargo.toml', content: '[package]\nname = "demo"\nlicense = "BOGUS-SPDX"\n' },
+    { path: 'pyproject.toml', content: '[project]\nname = "demo"\nversion = "0.1.0"\n' },
+    { path: 'LICENSE', content: 'MIT License\nPermission is hereby granted, free of charge, to any person...\n' },
+  ]);
+  assert.ok(mismatchFindings.some((f) => f.ruleId === 'compliance/license-mismatch' && f.path === 'package.json'));
+  assert.ok(mismatchFindings.some((f) => f.ruleId === 'compliance/spdx-license' && f.path === 'Cargo.toml'));
+  assert.ok(mismatchFindings.some((f) => f.ruleId === 'compliance/spdx-license' && f.path === 'pyproject.toml'));
+
+  const matchingFindings = scanHygieneCompliance([
+    { path: 'package.json', content: JSON.stringify({ name: 'demo', license: 'MIT' }) },
+    { path: 'LICENSE', content: 'MIT License\nPermission is hereby granted, free of charge, to any person...\n' },
+  ]);
+  assert.equal(matchingFindings.length, 0);
+});

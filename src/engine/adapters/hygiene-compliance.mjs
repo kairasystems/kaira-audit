@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { collectRepoFiles } from '../fs/collect.mjs';
 import { isOversized, isTestFile } from '../graph/parsers.mjs';
 import { CONFIG_JSON_LIMITS, escapeDiagnosticText, parseJsonSafe } from '../json-safety.mjs';
-import { SAFE_LHS_RE, isSecretExemptPath, redactFinding } from '../redaction.mjs';
+import { extractAssignmentLhs, isSecretExemptPath, redactFinding } from '../redaction.mjs';
 import { isBinaryBuffer } from './shared.mjs';
 
 const EMAIL_RE = /\b([A-Za-z0-9._%+-]{1,64})@([A-Za-z0-9.-]+\.[A-Za-z]{2,24})\b/g;
@@ -71,11 +71,17 @@ const VALID_SPDX_TOKENS = new Set([
 const LICENSE_FILE_RE = /^(?:LICENSE(?:\.(?:md|txt))?|LICENCE(?:\.(?:md|txt))?|COPYING(?:\.(?:md|txt))?)$/i;
 const NOTICE_FILE_RE = /^(?:THIRD_PARTY_NOTICES(?:\.(?:md|txt))?|NOTICE(?:\.(?:md|txt))?)$/i;
 
-function extractAssignmentLhs(line) {
-  const m = /(?:^|[\s,{])(?:export\s+)?(?:const|let|var)?\s*([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*[:=]/.exec(line);
-  if (m && SAFE_LHS_RE.test(m[1])) return m[1];
-  return null;
-}
+const LICENSE_TEXT_SIGNATURES = new Map([
+  ['MIT', /permission is hereby granted,\s*free of charge|mit license/i],
+  ['Apache-2.0', /apache license,\s*version 2\.0|www\.apache\.org\/licenses\/LICENSE-2\.0/i],
+  ['ISC', /isc license|permission to use,\s*copy,\s*modify,\s*and\/or distribute this software for any purpose with or without fee/i],
+  ['BSD-2-Clause', /redistribution and use in source and binary forms/i],
+  ['BSD-3-Clause', /neither the name of/i],
+  ['GPL-3.0-only', /gnu general public license[\s\S]{0,200}version 3/i],
+  ['GPL-3.0-or-later', /gnu general public license[\s\S]{0,200}version 3/i],
+  ['MPL-2.0', /mozilla public license version 2\.0/i],
+  ['Unlicense', /free and unencumbered software released into the public domain/i],
+]);
 
 function isIgnoredEmail(localPart, domain) {
   const local = localPart.toLowerCase();
@@ -245,12 +251,115 @@ function scanPiiInFile(repoPath, content) {
   return findings;
 }
 
+function extractSpdxTokens(expr) {
+  if (typeof expr !== 'string') return [];
+  const trimmed = expr.trim();
+  if (!trimmed || trimmed === 'UNLICENSED' || /^SEE LICENSE IN \S+$/i.test(trimmed)) return [];
+  return trimmed
+    .replace(/[()]/g, ' ')
+    .split(/\s+(?:OR|AND)\s+/i)
+    .map((s) => s.trim().replace(/\+$/, ''))
+    .filter(Boolean);
+}
+
+function getTomlSectionLines(content, sectionName) {
+  const lines = String(content || '').split(/\r?\n/);
+  const out = [];
+  let inTarget = false;
+  for (const raw of lines) {
+    const line = raw.replace(/#.*$/, '').trim();
+    const secMatch = /^\[([^\]]+)\]$/.exec(line);
+    if (secMatch) {
+      inTarget = secMatch[1].trim() === sectionName;
+      continue;
+    }
+    if (inTarget && line) out.push(line);
+  }
+  return out;
+}
+
+function parseTomlLicenseField(sectionLines) {
+  for (const line of sectionLines) {
+    const strMatch = /^license\s*=\s*["']([^"']*)["']/.exec(line);
+    if (strMatch) return { kind: 'spdx', value: strMatch[1].trim() };
+    const textMatch = /^license\s*=\s*\{[^}]*\btext\s*=\s*["']([^"']*)["']/.exec(line);
+    if (textMatch) return { kind: 'spdx', value: textMatch[1].trim() };
+    if (/^license\s*=\s*\{[^}]*\bfile\s*=/.test(line) || /^license-file\s*=/.test(line)) {
+      return { kind: 'file-ref', value: '' };
+    }
+  }
+  return null;
+}
+
+function checkManifestLicenseConsistency(manifestPath, spdxExpr, licenseContent, findings) {
+  if (!licenseContent || !licenseContent.trim()) return;
+  const tokens = extractSpdxTokens(spdxExpr);
+  const checkable = tokens.filter((t) => LICENSE_TEXT_SIGNATURES.has(t));
+  if (checkable.length === 0) return;
+  const anyMatches = checkable.some((t) => LICENSE_TEXT_SIGNATURES.get(t).test(licenseContent));
+  if (!anyMatches) {
+    findings.push({
+      adapterId: 'hygiene-compliance',
+      ruleId: 'compliance/license-mismatch',
+      ruleName: 'Manifest vs LICENSE File Mismatch',
+      category: 'compliance',
+      level: 'warning',
+      path: manifestPath,
+      line: 1,
+      column: 1,
+      message: escapeDiagnosticText(`${manifestPath} declares SPDX license "${spdxExpr}" which does not match root LICENSE text`),
+      snippet: null,
+    });
+  }
+}
+
+function checkTomlManifestLicense(byPath, manifestPath, sectionName, findings, declaredManifests) {
+  const manifest = byPath.get(manifestPath);
+  if (!manifest || typeof manifest.content !== 'string') return false;
+  const sectionLines = getTomlSectionLines(manifest.content, sectionName);
+  if (sectionLines.length === 0) return true;
+  const parsed = parseTomlLicenseField(sectionLines);
+  if (!parsed) {
+    findings.push({
+      adapterId: 'hygiene-compliance',
+      ruleId: 'compliance/spdx-license',
+      ruleName: 'SPDX License Metadata',
+      category: 'compliance',
+      level: 'warning',
+      path: manifestPath,
+      line: 1,
+      column: 1,
+      message: `${manifestPath} has missing license field`,
+      snippet: null,
+    });
+  } else if (parsed.kind === 'spdx') {
+    if (!isValidSpdxExpression(parsed.value)) {
+      findings.push({
+        adapterId: 'hygiene-compliance',
+        ruleId: 'compliance/spdx-license',
+        ruleName: 'SPDX License Metadata',
+        category: 'compliance',
+        level: 'warning',
+        path: manifestPath,
+        line: 1,
+        column: 1,
+        message: escapeDiagnosticText(`${manifestPath} has non-SPDX license field (${parsed.value || 'empty'})`),
+        snippet: null,
+      });
+    } else {
+      declaredManifests.push({ path: manifestPath, license: parsed.value });
+    }
+  }
+  return true;
+}
+
 function checkSpdxAndAttribution(files) {
   const findings = [];
   const byPath = new Map();
   let hasVendorDir = false;
   let firstVendorPath = null;
   let hasLicenseFile = false;
+  let licenseFileContent = '';
   let hasNoticesFile = false;
 
   for (const file of files) {
@@ -263,12 +372,16 @@ function checkSpdxAndAttribution(files) {
     }
     if (!norm.includes('/') && LICENSE_FILE_RE.test(norm)) {
       hasLicenseFile = true;
+      if (!licenseFileContent && typeof file.content === 'string') {
+        licenseFileContent = file.content;
+      }
     }
     if (!norm.includes('/') && NOTICE_FILE_RE.test(norm)) {
       hasNoticesFile = true;
     }
   }
 
+  const declaredManifests = [];
   const rootPkg = byPath.get('package.json');
   if (rootPkg && typeof rootPkg.content === 'string') {
     let pkg = null;
@@ -304,22 +417,35 @@ function checkSpdxAndAttribution(files) {
         message: escapeDiagnosticText(`package.json has missing or non-SPDX license field (${val})`),
         snippet: null,
       });
+    } else if (!parseFailed && pkg && typeof pkg.license === 'string') {
+      declaredManifests.push({ path: 'package.json', license: pkg.license });
     }
   }
 
-  if (files.length > 0 && (rootPkg || hasVendorDir) && !hasLicenseFile) {
+  const hasCargo = checkTomlManifestLicense(byPath, 'Cargo.toml', 'package', findings, declaredManifests);
+  const hasPyproject = checkTomlManifestLicense(byPath, 'pyproject.toml', 'project', findings, declaredManifests);
+
+  const hasAnyManifest = Boolean(rootPkg || hasCargo || hasPyproject);
+  if (files.length > 0 && (hasAnyManifest || hasVendorDir) && !hasLicenseFile) {
+    const targetPath = rootPkg ? 'package.json' : hasCargo ? 'Cargo.toml' : hasPyproject ? 'pyproject.toml' : firstVendorPath || '.';
     findings.push({
       adapterId: 'hygiene-compliance',
       ruleId: 'compliance/missing-license-file',
       ruleName: 'Missing Root LICENSE File',
       category: 'compliance',
       level: 'warning',
-      path: rootPkg ? 'package.json' : firstVendorPath || '.',
+      path: targetPath,
       line: 1,
       column: 1,
       message: 'Repository root is missing a LICENSE file.',
       snippet: null,
     });
+  }
+
+  if (hasLicenseFile) {
+    for (const decl of declaredManifests) {
+      checkManifestLicenseConsistency(decl.path, decl.license, licenseFileContent, findings);
+    }
   }
 
   if (hasVendorDir && !hasNoticesFile) {
@@ -364,7 +490,12 @@ export const hygieneComplianceAdapter = {
     const files = [];
     let hasVendorDir = false;
     for (const entry of entries) {
-      const isRootManifest = entry.path === 'package.json' || LICENSE_FILE_RE.test(entry.path) || NOTICE_FILE_RE.test(entry.path);
+      const isRootManifest =
+        entry.path === 'package.json' ||
+        entry.path === 'Cargo.toml' ||
+        entry.path === 'pyproject.toml' ||
+        LICENSE_FILE_RE.test(entry.path) ||
+        NOTICE_FILE_RE.test(entry.path);
       const isVendorEntry = entry.path.startsWith('vendor/');
       if (isVendorEntry) {
         hasVendorDir = true;

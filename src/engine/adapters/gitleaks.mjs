@@ -100,7 +100,9 @@ export const gitleaksAdapter = {
       const blobOid = typeof item?.BlobOID === 'string' && item.BlobOID.trim() ? item.BlobOID.trim() : null;
       const inHead = !isForensics
         ? true
-        : Boolean(context?.headCommitSha && commitSha === context.headCommitSha) || !commitSha;
+        : !commitSha ||
+          Boolean(context?.headBlobOids instanceof Set && blobOid && context.headBlobOids.has(blobOid)) ||
+          Boolean(context?.headCommitSha && commitSha === context.headCommitSha);
 
       return redactFinding({
         adapterId: 'gitleaks',

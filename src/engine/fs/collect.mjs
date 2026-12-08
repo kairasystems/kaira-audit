@@ -90,15 +90,7 @@ function walk(root, current, files, options) {
 }
 
 export function collectRepoFiles(repoRoot, options = {}) {
-  const rawExcludes = Array.isArray(options.excludePatterns) ? options.excludePatterns : [];
-  const compiledExcludes = [];
-  for (const item of rawExcludes) {
-    if (typeof item === 'string') {
-      compiledExcludes.push(...compileExcludePatterns([item]));
-    } else if (item && typeof item === 'object') {
-      compiledExcludes.push(item);
-    }
-  }
+  const compiledExcludes = compileExcludePatterns(options.excludePatterns);
   const files = [];
   walk(repoRoot, repoRoot, files, {
     excludePatterns: compiledExcludes,

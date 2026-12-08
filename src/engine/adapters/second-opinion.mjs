@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 import { ATTACK_PACK_IDS } from '../attack-packs/catalog.mjs';
-import { buildArchetypeAttackChecklist } from '../attack-packs/checklists.mjs';
+import { buildArchetypeAttackChecklist, truncateUtf8Safe } from '../attack-packs/checklists.mjs';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
 import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
@@ -192,29 +192,6 @@ function getPresetMaxBytes(preset) {
   return CLAUDE_PRESETS.has(String(preset || DEFAULT_HUNTER_PRESET).toLowerCase()) ? CLAUDE_MAX_BYTES : CODEX_MAX_BYTES;
 }
 
-function truncateUtf8(str, maxBytes) {
-  if (Buffer.byteLength(str, 'utf8') <= maxBytes) return str;
-  if (maxBytes <= 0) return '';
-  let buf = Buffer.from(str, 'utf8').subarray(0, maxBytes);
-  let end = buf.length;
-  while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) {
-    end -= 1;
-  }
-  if (end > 0 && (buf[end - 1] & 0xc0) === 0xc0) {
-    end -= 1;
-  }
-  return buf.subarray(0, end).toString('utf8');
-}
-
-function compileExcludeMatchers(excludePatterns) {
-  const compiledExcludes = [];
-  for (const item of Array.isArray(excludePatterns) ? excludePatterns : []) {
-    if (typeof item === 'string') compiledExcludes.push(...compileExcludePatterns([item]));
-    else if (item && typeof item === 'object') compiledExcludes.push(item);
-  }
-  return compiledExcludes;
-}
-
 function isPathExcluded(compiledExcludes, normPath) {
   const segs = normPath.split('/');
   if (segs.some((s) => DEFAULT_IGNORES.has(s.toLowerCase()) || s.startsWith('.git'))) return true;
@@ -395,7 +372,7 @@ export function assembleScrubbedContextPacket({
   const diffSet = new Set((diffFiles || []).map((f) => String(f).replace(/\\/g, '/')));
   const scopeMode = explicitDiffScope || diffSet.size > 0 ? 'diff' : 'top-k';
   const effectiveTopK = Math.max(1, Number(topK) || DEFAULT_TOP_K);
-  const compiledExcludes = compileExcludeMatchers(excludePatterns);
+  const compiledExcludes = compileExcludePatterns(excludePatterns);
 
   const effectiveArchetypes = archetypes ?? graphSummary?.archetypes ?? [];
   const effectiveSurfaceCues = surfaceCues ?? graphSummary?.surfaceCues ?? [];
@@ -420,7 +397,7 @@ export function assembleScrubbedContextPacket({
   }
   headerText += '\n';
   if (Buffer.byteLength(headerText, 'utf8') > MAX_HEADER_BYTES) {
-    headerText = `${truncateUtf8(headerText, MAX_HEADER_BYTES - 16)}\n...[truncated]\n`;
+    headerText = `${truncateUtf8Safe(headerText, MAX_HEADER_BYTES - 16, '')}\n...[truncated]\n`;
   }
 
   const fileList = Array.isArray(files) ? [...files] : [];
@@ -479,7 +456,7 @@ export function assembleScrubbedContextPacket({
     if (usedBytes + overhead >= maxBytes) break;
 
     const remaining = maxBytes - usedBytes - overhead;
-    const body = truncateUtf8(contentToPack, remaining);
+    const body = truncateUtf8Safe(contentToPack, remaining, '');
     const block = `${fileHeader}${body}${fileFooter}`;
     chunks.push(block);
     usedBytes += Buffer.byteLength(block, 'utf8');
@@ -715,7 +692,7 @@ export function buildVerifierPacket({
     1024,
     getPresetMaxBytes(verifierPreset) - Buffer.byteLength(`${VERIFIER_PROMPT_TEMPLATE_V2}\n\n`, 'utf8')
   );
-  const compiledExcludes = compileExcludeMatchers(excludePatterns);
+  const compiledExcludes = compileExcludePatterns(excludePatterns);
   const realRepoRoot = resolveRealRepoRoot(repoRoot);
   const radius = Math.max(5, Number(sliceRadius) || DEFAULT_SLICE_RADIUS);
 
@@ -779,7 +756,7 @@ export function buildVerifierPacket({
     if (usedBytes + overhead >= maxBytes) break;
 
     const remaining = maxBytes - usedBytes - overhead;
-    const body = truncateUtf8(bodyRaw, remaining);
+    const body = truncateUtf8Safe(bodyRaw, remaining, '');
     const block = `${fileHeader}${body}${fileFooter}`;
     chunks.push(block);
     usedBytes += Buffer.byteLength(block, 'utf8');
