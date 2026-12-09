@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "description": "Deterministic, secret-safe graph-backed SARIF audit workbench CLI and read-only localhost viewer.",
+  "author": {
+    "name": "Mika Odell",
+    "url": "https://github.com/mikaodell"
+  },
+  "homepage": "https://github.com/kairasystems/kaira-audit",
   "license": "MIT",
   "bin": {
     "kaira-audit": "./cli/kaira-audit.mjs"
