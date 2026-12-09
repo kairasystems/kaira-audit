@@ -1,6 +1,7 @@
-# ADR 0006: Git-History Forensics Scope, Streaming Bounds & Attribution
+# ADR-0006: Git-History Forensics Scope, Streaming Bounds & Attribution
 
-- **Status:** Accepted (2026-12-07)
+- **Status:** Accepted
+- **Date:** 2026-12-07
 - **Related:** [Decide Git-History Forensics Scope & Performance Bounds](../../docs/maps/kaira-audit/decide-git-history-forensics.md), [ADR 0002: Scanner Adapter Seam & Execution Profiles](0002-scanner-adapter-seam.md), [ADR 0003: Secret-Safe Redaction, Evidence-Only Schema & Baseline Ratcheting](0003-secret-safe-ratcheting.md), [ADR 0004: Blast-Radius Priority Scoring & Noise Suppression Rules](0004-blast-radius-scoring.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

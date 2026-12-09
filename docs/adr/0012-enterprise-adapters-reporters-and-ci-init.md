@@ -1,6 +1,7 @@
-# ADR 0012: External Gitleaks & Bandit Adapters, Multi-Format Reporters & Forgejo-First CI Scaffolding
+# ADR-0012: External Gitleaks & Bandit Adapters, Multi-Format Reporters & Forgejo-First CI Scaffolding
 
-- **Status:** Accepted (2026-12-08)
+- **Status:** Accepted
+- **Date:** 2026-12-08
 - **Related:** [Decide External Gitleaks & Bandit Adapters, Multi-Format Reporters & Forgejo-First CI Scaffolding](../../docs/maps/kaira-audit-v2/decide-enterprise-ci-and-adapters.md), [ADR 0002: Scanner Adapter Seam & Execution Profiles](0002-scanner-adapter-seam.md), [ADR 0003: Secret-Safe Redaction, Evidence-Only Schema & Baseline Ratcheting](0003-secret-safe-ratcheting.md), [ADR 0008: Packaging, CLI Surface, Dual MIT Attribution & Constraints Bootstrap](0008-packaging-attribution-and-constraints.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

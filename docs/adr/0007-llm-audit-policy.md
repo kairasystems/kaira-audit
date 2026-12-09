@@ -1,6 +1,7 @@
-# ADR 0007: Optional Cross-Family LLM Audit Mapping, Secret Isolation & Caching Policy
+# ADR-0007: Optional Cross-Family LLM Audit Mapping, Secret Isolation & Caching Policy
 
-- **Status:** Accepted (2026-12-07)
+- **Status:** Accepted
+- **Date:** 2026-12-07
 - **Related:** [Decide Optional Cross-Family LLM Audit Mapping & Caching Policy](../../docs/maps/kaira-audit/decide-llm-audit-policy.md), [ADR 0002: Scanner Adapter Seam & Execution Profiles](0002-scanner-adapter-seam.md), [ADR 0003: Secret-Safe Redaction, Evidence-Only Schema & Baseline Ratcheting](0003-secret-safe-ratcheting.md), [ADR 0004: Blast-Radius Priority Scoring & Noise Suppression Rules](0004-blast-radius-scoring.md), [ADR 0005: Localhost UI Triage UX & Blast-Radius Path Highlighting](0005-localhost-ui-triage-ux.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

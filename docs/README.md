@@ -1,3 +1,11 @@
+---
+diataxis: reference
+owner: "@mikaodell"
+last_reviewed: "2026-12-09"
+audience: public
+review_cadence_days: 90
+---
+
 # Kaira Audit Documentation
 
 Architecture decisions, domain vocabulary, enforced quality constraints, and implementation history for **Kaira Audit** (`@kairasystems/kaira-audit`).

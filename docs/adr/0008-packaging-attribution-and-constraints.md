@@ -1,6 +1,7 @@
-# ADR 0008: Packaging, CLI Surface, Dual MIT Attribution & Constraints Bootstrap
+# ADR-0008: Packaging, CLI Surface, Dual MIT Attribution & Constraints Bootstrap
 
-- **Status:** Accepted (2026-12-07)
+- **Status:** Accepted
+- **Date:** 2026-12-07
 - **Related:** [Decide Packaging, Dual MIT Attribution & Constraints Bootstrap](../../docs/maps/kaira-audit/decide-packaging-and-bootstrap.md), [ADR 0001: Producer–Viewer Architecture & Immutable Audit Bundle Contract](0001-producer-viewer-architecture.md), [ADR 0002: Scanner Adapter Seam & Execution Profiles](0002-scanner-adapter-seam.md), [ADR 0003: Secret-Safe Redaction, Evidence-Only Schema & Baseline Ratcheting](0003-secret-safe-ratcheting.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

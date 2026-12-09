@@ -1,6 +1,7 @@
-# ADR 0003: Secret-Safe Redaction, Evidence-Only Schema & Baseline Ratcheting
+# ADR-0003: Secret-Safe Redaction, Evidence-Only Schema & Baseline Ratcheting
 
-- **Status:** Accepted (2026-12-07)
+- **Status:** Accepted
+- **Date:** 2026-12-07
 - **Related:** [Decide Secret-Safe Redaction & Baseline Ratcheting Semantics](../../docs/maps/kaira-audit/decide-secret-safe-ratcheting.md), [ADR 0002: Scanner Adapter Seam & Execution Profiles](0002-scanner-adapter-seam.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

@@ -1,6 +1,7 @@
-# ADR 0010: Deterministic Coverage Ledger Contract, Multi-Run Carry-Forward & Viewer Coverage UX
+# ADR-0010: Deterministic Coverage Ledger Contract, Multi-Run Carry-Forward & Viewer Coverage UX
 
-- **Status:** Accepted (2026-12-08)
+- **Status:** Accepted
+- **Date:** 2026-12-08
 - **Related:** [Decide Deterministic Coverage Ledger, Multi-Run Carry-Forward & Viewer Coverage UX](../../docs/maps/kaira-audit-v2/decide-coverage-ledger-and-viewer.md), [ADR 0001: Producer–Viewer Architecture & Immutable Audit Bundle Contract](0001-producer-viewer-architecture.md), [ADR 0004: Blast-Radius Priority Scoring & Noise Suppression Rules](0004-blast-radius-scoring.md), [ADR 0005: Localhost UI Triage UX & Blast-Radius Path Highlighting](0005-localhost-ui-triage-ux.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

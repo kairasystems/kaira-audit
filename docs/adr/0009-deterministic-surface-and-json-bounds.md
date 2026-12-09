@@ -1,6 +1,7 @@
-# ADR 0009: Deterministic Unicode, Agent-Surface & PII/SPDX Hygiene Scanners and Pre-Parse JSON Bounds
+# ADR-0009: Deterministic Unicode, Agent-Surface & PII/SPDX Hygiene Scanners and Pre-Parse JSON Bounds
 
-- **Status:** Accepted (2026-12-08)
+- **Status:** Accepted
+- **Date:** 2026-12-08
 - **Related:** [Decide Deterministic Security Surface Expansion & Pre-Parse JSON Bounds](../../docs/maps/kaira-audit-v2/decide-deterministic-surface-and-bounds.md), [ADR 0002: Scanner Adapter Seam & Execution Profiles](0002-scanner-adapter-seam.md), [ADR 0003: Secret-Safe Redaction, Evidence-Only Schema & Baseline Ratcheting](0003-secret-safe-ratcheting.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

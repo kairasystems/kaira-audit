@@ -1,6 +1,7 @@
-# ADR 0011: Two-Stage Adversarial LLM Verification, Source-Trace Graph Rendering & Quota Guardrails
+# ADR-0011: Two-Stage Adversarial LLM Verification, Source-Trace Graph Rendering & Quota Guardrails
 
-- **Status:** Accepted (2026-12-08)
+- **Status:** Accepted
+- **Date:** 2026-12-08
 - **Related:** [Decide Two-Stage Adversarial LLM Verification, Source-Trace Rendering & Quota Guardrails](../../docs/maps/kaira-audit-v2/decide-adversarial-llm-verification.md), [ADR 0007: Optional Cross-Family LLM Audit Mapping, Secret Isolation & Caching Policy](0007-llm-audit-policy.md), [ADR 0004: Blast-Radius Priority Scoring & Noise Suppression Rules](0004-blast-radius-scoring.md), [ADR 0010: Deterministic Coverage Ledger Contract, Multi-Run Carry-Forward & Viewer Coverage UX](0010-coverage-ledger-and-viewer-ux.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

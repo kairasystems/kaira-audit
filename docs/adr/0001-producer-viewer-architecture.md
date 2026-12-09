@@ -1,6 +1,7 @@
-# ADR 0001: Producer–Viewer Architecture & Immutable Audit Bundle Contract
+# ADR-0001: Producer–Viewer Architecture & Immutable Audit Bundle Contract
 
-- **Status:** Accepted (2026-12-05)
+- **Status:** Accepted
+- **Date:** 2026-12-05
 - **Related:** [Decide Producer-Viewer Architecture & Bundle Contract](../../docs/maps/kaira-audit/decide-producer-viewer-architecture.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context

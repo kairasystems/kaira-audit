@@ -1,6 +1,7 @@
-# ADR 0002: Scanner Adapter Seam & Execution Profiles
+# ADR-0002: Scanner Adapter Seam & Execution Profiles
 
-- **Status:** Accepted (2026-12-05)
+- **Status:** Accepted
+- **Date:** 2026-12-05
 - **Related:** [Decide Scanner Adapter Seam & Execution Profiles](../../docs/maps/kaira-audit/decide-scanner-adapter-seam.md), [ADR 0001: Producer–Viewer Architecture & Immutable Audit Bundle Contract](0001-producer-viewer-architecture.md), [GLOSSARY.md](../../GLOSSARY.md)
 
 ## Context
