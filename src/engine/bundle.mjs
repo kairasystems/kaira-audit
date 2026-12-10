@@ -68,7 +68,7 @@ export async function writeAuditBundle(outDir, { sarifLog, graph, coverageLedger
 
   const manifest = {
     schemaVersion: BUNDLE_SCHEMA_VERSION,
-    toolVersion: manifestMeta.toolVersion || '1.0.0',
+    toolVersion: manifestMeta.toolVersion || '1.0.1',
     generatedAt: manifestMeta.generatedAt || new Date().toISOString(),
     repo: manifestMeta.repo || '',
     profile: manifestMeta.profile || 'fast',

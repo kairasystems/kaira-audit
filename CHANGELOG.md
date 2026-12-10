@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-10
+
 ### Added
 - `doc-guard` OSS Tier 1 governance baseline, pinned GitHub Actions SHAs, and MADR ADR index (`docs/adr/README.md`).
+- Package `author` and `homepage` metadata in `package.json`, plus `dev` branch CI triggers on Test and CodeQL workflows.
 
 ## [1.0.0] - 2026-12-08
 

@@ -132,7 +132,7 @@ function buildResult(finding) {
   return scrubDeep(result);
 }
 
-export function buildSarifLog({ runs = [], toolVersion = '1.0.0' } = {}) {
+export function buildSarifLog({ runs = [], toolVersion = '1.0.1' } = {}) {
   const sarifRuns = runs.map((runSpec) => {
     const ruleMap = new Map();
     for (const f of runSpec.findings || []) {
