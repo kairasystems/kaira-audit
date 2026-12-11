@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-11
+
+### Added
+- Deterministic Node ESM boundary rules in `detectSecurity` (`graph-ast/node-option-injection`, `graph-ast/node-redos-nested-quantifier`, `graph-ast/node-symlink-traversal`).
+- Deterministic Python boundary and Windows MCP durability rules in `detectSecurity` (`graph-ast/python-archive-extract`, `graph-ast/python-ssrf-url-open`, `graph-ast/python-windows-mcp-stdio`, `graph-ast/python-control-plane-boundary`).
+- Regression tests in `tests/security-rules-hardening.test.mjs` covering positive triggers and safe controls.
+
 ## [1.0.1] - 2026-12-10
 
 ### Added

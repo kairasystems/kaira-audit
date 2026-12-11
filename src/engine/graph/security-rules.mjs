@@ -39,6 +39,237 @@ function stripLiterals(stripped, isPy) {
   );
 }
 
+function makeSecurityFinding(ruleId, severity, title, fileObj, filePath, line, desc, category = 'security') {
+  return {
+    ruleId,
+    severity,
+    title,
+    file: fileObj.name || filePath.split('/').pop(),
+    path: filePath,
+    line,
+    desc,
+    category,
+  };
+}
+
+function splitTopLevelArgs(inner) {
+  const items = [];
+  let cur = '';
+  let quote = '';
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < inner.length) {
+        cur += inner[++i];
+      } else if (ch === quote) {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      cur += ch;
+    } else if (ch === '(') {
+      parenDepth++;
+      cur += ch;
+    } else if (ch === ')') {
+      if (parenDepth > 0) parenDepth--;
+      cur += ch;
+    } else if (ch === '[') {
+      bracketDepth++;
+      cur += ch;
+    } else if (ch === ']') {
+      if (bracketDepth > 0) bracketDepth--;
+      cur += ch;
+    } else if (ch === '{') {
+      braceDepth++;
+      cur += ch;
+    } else if (ch === '}') {
+      if (braceDepth > 0) braceDepth--;
+      cur += ch;
+    } else if (ch === ',' && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      if (cur.trim()) items.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) items.push(cur.trim());
+  return items;
+}
+
+function isStaticStringLiteral(expr) {
+  if (expr.length < 2) return false;
+  const q = expr[0];
+  if ((q !== '\'' && q !== '"' && q !== '`') || expr[expr.length - 1] !== q) return false;
+  for (let i = 1; i < expr.length - 1; i++) {
+    const ch = expr[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === q) return false;
+    if (q === '`' && ch === '$' && expr[i + 1] === '{') return false;
+  }
+  return true;
+}
+
+function unquoteSimple(expr) {
+  if (expr.length >= 2 && (expr[0] === '\'' || expr[0] === '"' || expr[0] === '`') && expr[0] === expr[expr.length - 1]) {
+    return expr.slice(1, -1);
+  }
+  return null;
+}
+
+function findNodeOptionInjectionLine(stripped) {
+  const callRe = /\b(?:execFile|execFileSync|spawn|spawnSync)\s*\(\s*(['"`])(git|rg|grep|tar)\1\s*,\s*\[/g;
+  let m;
+  while ((m = callRe.exec(stripped)) !== null) {
+    const startIdx = m.index + m[0].length;
+    let depth = 1;
+    let quote = '';
+    let i = startIdx;
+    for (; i < stripped.length && depth > 0; i++) {
+      const ch = stripped[i];
+      if (quote) {
+        if (ch === '\\') {
+          i++;
+        } else if (ch === quote) {
+          quote = '';
+        }
+        continue;
+      }
+      if (ch === '\'' || ch === '"' || ch === '`') {
+        quote = ch;
+      } else if (ch === '[') {
+        depth++;
+      } else if (ch === ']') {
+        depth--;
+      }
+    }
+    if (depth !== 0) continue;
+    const inner = stripped.slice(startIdx, i - 1);
+    const items = splitTopLevelArgs(inner);
+    const hasEndOfOptions = items.some((item) => unquoteSimple(item) === '--');
+    const hasDynamicArg = items.length >= 2 && items.some((item) => !isStaticStringLiteral(item));
+    if (hasDynamicArg && !hasEndOfOptions) {
+      return stripped.slice(0, m.index).split('\n').length;
+    }
+  }
+  return 0;
+}
+
+function hasNestedQuantifierInRegexBody(body) {
+  const stack = [];
+  let inClass = false;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === '(') {
+      stack.push({ hasInnerQuantifier: false });
+      continue;
+    }
+    if (ch === ')' && stack.length > 0) {
+      const group = stack.pop();
+      const next = body[i + 1] || '';
+      const hasOuterQuantifier = next === '+' || next === '*' || next === '{';
+      if (group.hasInnerQuantifier && hasOuterQuantifier) {
+        return true;
+      }
+      if (stack.length > 0 && (group.hasInnerQuantifier || hasOuterQuantifier)) {
+        stack[stack.length - 1].hasInnerQuantifier = true;
+      }
+      continue;
+    }
+    if ((ch === '+' || ch === '*') && stack.length > 0) {
+      const prev = body[i - 1] || '';
+      if (prev !== '?' && prev !== '*' && prev !== '+') {
+        stack[stack.length - 1].hasInnerQuantifier = true;
+      }
+    }
+  }
+  return false;
+}
+
+function findNodeRedosLine(stripped) {
+  const regexTriggerChars = new Set(['', '=', '(', '[', '{', ',', ';', ':', '!', '&', '|', '?', '~', '^', '+', '-', '*', '%', '<', '>']);
+  let quote = '';
+  let lastNonWs = '';
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = '';
+        lastNonWs = '"';
+      }
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '/' && stripped[i + 1] !== '/' && stripped[i + 1] !== '*' && regexTriggerChars.has(lastNonWs)) {
+      let body = '';
+      let inClass = false;
+      let j = i + 1;
+      let closed = false;
+      for (; j < stripped.length; j++) {
+        const rch = stripped[j];
+        if (rch === '\n') break;
+        if (rch === '\\' && j + 1 < stripped.length) {
+          body += rch + stripped[j + 1];
+          j++;
+          continue;
+        }
+        if (inClass) {
+          if (rch === ']') inClass = false;
+          body += rch;
+          continue;
+        }
+        if (rch === '[') {
+          inClass = true;
+          body += rch;
+          continue;
+        }
+        if (rch === '/') {
+          closed = true;
+          break;
+        }
+        body += rch;
+      }
+      if (closed && body.length > 0 && hasNestedQuantifierInRegexBody(body)) {
+        return stripped.slice(0, i).split('\n').length;
+      }
+      if (closed) {
+        i = j;
+        lastNonWs = ')';
+        continue;
+      }
+    }
+    if (!/\s/.test(ch)) {
+      lastNonWs = ch;
+    }
+  }
+  return 0;
+}
+
 export function detectSecurity(files, archetypeInfo = null) {
   const findings = [];
 
@@ -151,6 +382,57 @@ export function detectSecurity(files, archetypeInfo = null) {
           desc: 'Shell-invoking command execution detected. Prefer execFile/spawn with argv arrays.',
           category: 'security',
         });
+      }
+    }
+
+    // 5b. Node ESM option injection, ReDoS, and symlink traversal checks (production code)
+    if (!isPy && !isTestOrFixture) {
+      const optInjLine = findNodeOptionInjectionLine(stripped);
+      if (optInjLine > 0) {
+        findings.push(
+          makeSecurityFinding(
+            'graph-ast/node-option-injection',
+            'high',
+            'CLI Option Injection Risk',
+            f,
+            filePath,
+            optInjLine,
+            'Dynamic argument passed to git/rg/grep/tar without "--" end-of-options delimiter.',
+          )
+        );
+      }
+
+      const redosLine = findNodeRedosLine(stripped);
+      if (redosLine > 0) {
+        findings.push(
+          makeSecurityFinding(
+            'graph-ast/node-redos-nested-quantifier',
+            'high',
+            'ReDoS Nested Quantifier',
+            f,
+            filePath,
+            redosLine,
+            'Regex literal contains nested quantifiers susceptible to catastrophic backtracking.',
+          )
+        );
+      }
+
+      const symlinkJoinRe = /(?:fs\s*\.\s*)?(?:rmSync|writeFileSync|readFileSync)\s*\(\s*(?:path\s*\.\s*)?(?:join|resolve)\s*\(/;
+      if (
+        symlinkJoinRe.test(codeOnly) &&
+        !/\b(?:realpathSync|lstatSync|resolveContainedPath)\b/.test(stripped)
+      ) {
+        findings.push(
+          makeSecurityFinding(
+            'graph-ast/node-symlink-traversal',
+            'high',
+            'Unchecked Symlink / Path Traversal',
+            f,
+            filePath,
+            findLineNumber(codeOnlyLines, symlinkJoinRe),
+            'Direct fs.*Sync(path.join/resolve(...)) call without realpathSync or lstatSync containment check.',
+          )
+        );
       }
     }
 
@@ -297,6 +579,92 @@ export function detectSecurity(files, archetypeInfo = null) {
           desc: 'os.system()/os.popen() invoke a shell. Use subprocess with shell=False.',
           category: 'security',
         });
+      }
+      if (!isTestOrFixture) {
+        if (
+          /\.extractall\s*\(/.test(codeOnly) &&
+          !/\bfilter\s*=/.test(codeOnly) &&
+          !/\b(?:commonpath|is_relative_to|realpath)\b/.test(codeOnly)
+        ) {
+          findings.push(
+            makeSecurityFinding(
+              'graph-ast/python-archive-extract',
+              'high',
+              'Unbounded Archive Extraction',
+              f,
+              filePath,
+              findLineNumber(codeOnlyLines, /\.extractall\s*\(/),
+              'Archive extractall() without tar filter or member path containment and size guards.',
+            )
+          );
+        }
+
+        const urlopenMatch = /\b(?:urllib\.request\.)?urlopen\s*\(\s*([^,\n)]+)/.exec(stripped);
+        if (
+          urlopenMatch &&
+          !/^['"][^'"{]*['"]$/.test(urlopenMatch[1].trim()) &&
+          !/\burlparse\b/.test(stripped)
+        ) {
+          findings.push(
+            makeSecurityFinding(
+              'graph-ast/python-ssrf-url-open',
+              'high',
+              'Unvalidated SSRF URL Open',
+              f,
+              filePath,
+              findLineNumber(lines, /\b(?:urllib\.request\.)?urlopen\s*\(/),
+              'urlopen() called with dynamic URL without urlparse scheme/host allowlist validation.',
+            )
+          );
+        }
+
+        const hasOsRename = /\bos\.rename\s*\(/.test(codeOnly);
+        const hasUnsafeMcpStdio =
+          /\b(?:jsonrpc|FastMCP|mcp\.server)\b/i.test(stripped) &&
+          /\bsys\.(?:stdin|stdout)\b/.test(codeOnly) &&
+          !/\b(?:reconfigure|O_BINARY|msvcrt|newline\s*=)\b/.test(stripped);
+        if (hasOsRename || hasUnsafeMcpStdio) {
+          findings.push(
+            makeSecurityFinding(
+              'graph-ast/python-windows-mcp-stdio',
+              'high',
+              'Windows MCP / File Durability Risk',
+              f,
+              filePath,
+              findLineNumber(
+                codeOnlyLines,
+                hasOsRename ? /\bos\.rename\s*\(/ : /\bsys\.(?:stdin|stdout)\b/
+              ),
+              hasOsRename
+                ? 'os.rename() is non-atomic and fails on existing targets on Windows; use os.replace().'
+                : 'Python MCP stdio stream lacks Windows newline/encoding durability (reconfigure/O_BINARY).',
+            )
+          );
+        }
+
+        const hasUnsafeYaml =
+          /\byaml\.load\s*\(/.test(codeOnly) && !/\b(?:SafeLoader|BaseLoader)\b/.test(stripped);
+        const importModMatch = /\bimportlib\.import_module\s*\(\s*([^,\n)]+)/.exec(stripped);
+        const hasDynamicImport =
+          Boolean(importModMatch) && !/^['"][^'"{]*['"]$/.test(importModMatch[1].trim());
+        if (hasUnsafeYaml || hasDynamicImport) {
+          findings.push(
+            makeSecurityFinding(
+              'graph-ast/python-control-plane-boundary',
+              'high',
+              'Python Control-Plane Boundary Risk',
+              f,
+              filePath,
+              findLineNumber(
+                lines,
+                hasUnsafeYaml ? /\byaml\.load\s*\(/ : /\bimportlib\.import_module\s*\(/
+              ),
+              hasUnsafeYaml
+                ? 'yaml.load() without SafeLoader/BaseLoader allows arbitrary object instantiation.'
+                : 'Dynamic importlib.import_module() crosses control-plane boundary without static allowlist.',
+            )
+          );
+        }
       }
     }
   }

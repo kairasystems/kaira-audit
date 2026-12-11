@@ -1,6 +1,6 @@
 {
   "name": "@kairasystems/kaira-audit",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "Deterministic, secret-safe graph-backed SARIF audit workbench CLI and read-only localhost viewer.",
