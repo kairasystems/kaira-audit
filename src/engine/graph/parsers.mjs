@@ -123,22 +123,115 @@ export function isTestFile(filePath) {
   return false;
 }
 
+function readQuotedLiteral(content, start, quote, allowMultiline) {
+  let i = start + 1;
+  while (i < content.length) {
+    const ch = content[i];
+    if (ch === '\\') {
+      if (!allowMultiline && i + 1 < content.length && content[i + 1] === '\n') {
+        return start + 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return i + 1;
+    }
+    if (!allowMultiline && ch === '\n') {
+      return start + 1;
+    }
+    i += 1;
+  }
+  return start + 1;
+}
+
+function stripHashComments(content) {
+  const out = [];
+  let i = 0;
+  let lastFlush = 0;
+  while (i < content.length) {
+    const ch = content[i];
+    if (ch === '"' || ch === "'") {
+      const triple = content.slice(i, i + 3);
+      if (triple === '"""' || triple === "'''") {
+        const closeIdx = content.indexOf(triple, i + 3);
+        if (closeIdx >= 0) {
+          i = closeIdx + 3;
+          continue;
+        }
+      }
+      const end = readQuotedLiteral(content, i, ch, false);
+      i = end > i + 1 ? end : i + 1;
+      continue;
+    }
+    if (ch === '#') {
+      out.push(content.slice(lastFlush, i));
+      while (i < content.length && content[i] !== '\n') {
+        i += 1;
+      }
+      lastFlush = i;
+      continue;
+    }
+    i += 1;
+  }
+  out.push(content.slice(lastFlush));
+  return out.join('');
+}
+
+function stripCStyleComments(content) {
+  const out = [];
+  let i = 0;
+  let lastFlush = 0;
+  while (i < content.length) {
+    const ch = content[i];
+    if (ch === '`' || ch === '"' || ch === "'") {
+      const end = readQuotedLiteral(content, i, ch, ch === '`');
+      i = end > i + 1 ? end : i + 1;
+      continue;
+    }
+    if (ch === '/' && i + 1 < content.length) {
+      const next = content[i + 1];
+      if (next === '/') {
+        out.push(content.slice(lastFlush, i));
+        let j = i;
+        while (j < content.length && content[j] !== '\n') {
+          j += 1;
+        }
+        out.push(' '.repeat(j - i));
+        i = j;
+        lastFlush = i;
+        continue;
+      }
+      if (next === '*') {
+        const closeIdx = content.indexOf('*/', i + 2);
+        if (closeIdx >= 0) {
+          out.push(content.slice(lastFlush, i));
+          let blanked = '';
+          for (let j = i; j < closeIdx + 2; j += 1) {
+            blanked += content[j] === '\n' ? '\n' : ' ';
+          }
+          out.push(blanked);
+          i = closeIdx + 2;
+          lastFlush = i;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  out.push(content.slice(lastFlush));
+  return out.join('');
+}
+
 export function stripCommentsAndPreserveLines(content, filePath) {
   if (!content) return '';
   const ext = extname(filePath || '').toLowerCase();
   if (ext === '.py' || ext === '.pyw' || ext === '.rb' || ext === '.sh' || ext === '.bash') {
-    return content.replace(/("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|#[^\n]*/g, (match, str) => {
-      if (str) return str;
-      return '';
-    });
+    return stripHashComments(content);
   }
-  return content.replace(
-    /(`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
-    (match, str) => {
-      if (str) return str;
-      return match.replace(/[^\n]/g, ' ');
-    }
-  );
+  return stripCStyleComments(content);
 }
 
 function parseWithAcorn(content) {

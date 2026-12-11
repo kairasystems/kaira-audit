@@ -26,7 +26,7 @@ function formatMarkdownCodeSpan(value, inTable = false) {
     .replace(/[\r\n]+/g, ' ')
     .trim();
   if (inTable) {
-    clean = clean.replace(/\|/g, '\\|');
+    clean = clean.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
   }
   const runs = clean.match(/`+/g) || [];
   const maxRun = runs.reduce((m, r) => Math.max(m, r.length), 0);

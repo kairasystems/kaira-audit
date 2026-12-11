@@ -49,7 +49,7 @@ function shannonEntropy(str) {
 }
 
 export function extractAssignmentLhs(line) {
-  const m = /(?:^|[\s,{])(?:export\s+)?(?:const|let|var)?\s*([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*[:=]/.exec(line);
+  const m = /(?:^|[\s,{])([A-Za-z_][A-Za-z0-9_.-]{0,63})\s{0,32}[:=]/.exec(line);
   if (m && SAFE_LHS_RE.test(m[1])) return m[1];
   return null;
 }
@@ -67,6 +67,72 @@ function resolveEnclosingSymbol(functions, lineNumber) {
   return best;
 }
 
+function isAsciiLetter(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isSchemeChar(code) {
+  return (
+    isAsciiLetter(code) ||
+    (code >= 48 && code <= 57) ||
+    code === 43 ||
+    code === 45 ||
+    code === 46
+  );
+}
+
+function isUrlWhitespace(code) {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+}
+
+function findNextUrlCredential(text, fromIndex = 0) {
+  let cursor = fromIndex;
+  while (cursor < text.length) {
+    const sep = text.indexOf('://', cursor);
+    if (sep < 0) return null;
+    let schemeStart = sep;
+    while (schemeStart > 0 && isSchemeChar(text.charCodeAt(schemeStart - 1))) {
+      schemeStart -= 1;
+    }
+    while (schemeStart < sep && !isAsciiLetter(text.charCodeAt(schemeStart))) {
+      schemeStart += 1;
+    }
+    if (schemeStart >= sep) {
+      cursor = sep + 3;
+      continue;
+    }
+    let userEnd = sep + 3;
+    while (userEnd < text.length) {
+      const c = text.charCodeAt(userEnd);
+      if (c === 47 || c === 58 || c === 64 || isUrlWhitespace(c)) break;
+      userEnd += 1;
+    }
+    if (userEnd === sep + 3 || userEnd >= text.length || text.charCodeAt(userEnd) !== 58) {
+      cursor = sep + 3;
+      continue;
+    }
+    const passStart = userEnd + 1;
+    let passEnd = passStart;
+    while (passEnd < text.length) {
+      const c = text.charCodeAt(passEnd);
+      if (c === 47 || c === 64 || isUrlWhitespace(c)) break;
+      passEnd += 1;
+    }
+    if (passEnd - passStart < 8 || passEnd >= text.length || text.charCodeAt(passEnd) !== 64) {
+      cursor = sep + 3;
+      continue;
+    }
+    return {
+      schemeStart,
+      passStart,
+      passEnd,
+      end: passEnd + 1,
+      password: text.slice(passStart, passEnd),
+    };
+  }
+  return null;
+}
+
 export function containsSecretPattern(text) {
   if (typeof text !== 'string' || text.length === 0) return null;
   for (const p of SECRET_PATTERNS) {
@@ -82,11 +148,38 @@ export function containsSecretPattern(text) {
   if (/Authorization:\s*Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/i.test(text)) {
     return 'bearer-token';
   }
-  const urlCredMatch = /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^/\s@]{8,})@/i.exec(text);
-  if (urlCredMatch && !PLACEHOLDER_RE.test(urlCredMatch[1])) {
-    return 'url-credential';
+  let pos = 0;
+  while (pos < text.length) {
+    const urlCredMatch = findNextUrlCredential(text, pos);
+    if (!urlCredMatch) break;
+    if (!PLACEHOLDER_RE.test(urlCredMatch.password)) {
+      return 'url-credential';
+    }
+    pos = urlCredMatch.end;
   }
   return null;
+}
+
+const PEM_BEGIN_ANY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g;
+const PEM_END_ANY_RE = /-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+
+function redactCompletePemBlocks(text) {
+  if (!text.includes('-----BEGIN ') || !text.includes('-----END ')) return text;
+  const parts = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    PEM_BEGIN_ANY_RE.lastIndex = cursor;
+    const beginMatch = PEM_BEGIN_ANY_RE.exec(text);
+    if (!beginMatch) break;
+    PEM_END_ANY_RE.lastIndex = beginMatch.index + beginMatch[0].length;
+    const endMatch = PEM_END_ANY_RE.exec(text);
+    if (!endMatch) break;
+    parts.push(text.slice(cursor, beginMatch.index), '[REDACTED:private-key]');
+    cursor = endMatch.index + endMatch[0].length;
+  }
+  if (parts.length === 0) return text;
+  parts.push(text.slice(cursor));
+  return parts.join('');
 }
 
 const PEM_HEADER_LINE_RE = /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/;
@@ -114,12 +207,24 @@ function redactTruncatedPemBlocks(text) {
   return out.join('\n');
 }
 
+function redactUrlCredentials(text) {
+  if (!text.includes('://')) return text;
+  const parts = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const match = findNextUrlCredential(text, cursor);
+    if (!match) break;
+    parts.push(text.slice(cursor, match.passStart), '[REDACTED:url-credential]@');
+    cursor = match.end;
+  }
+  if (parts.length === 0) return text;
+  parts.push(text.slice(cursor));
+  return parts.join('');
+}
+
 export function scrubString(text) {
   if (typeof text !== 'string' || text.length === 0) return text;
-  let out = text.replace(
-    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    '[REDACTED:private-key]'
-  );
+  let out = redactCompletePemBlocks(text);
   out = redactTruncatedPemBlocks(out);
   for (const p of SECRET_PATTERNS) {
     p.regex.lastIndex = 0;
@@ -130,10 +235,7 @@ export function scrubString(text) {
     /Authorization:\s*Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi,
     'Authorization: Bearer [REDACTED:bearer-token]'
   );
-  out = out.replace(
-    /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]{8,})(@)/gi,
-    '$1[REDACTED:url-credential]$3'
-  );
+  out = redactUrlCredentials(out);
   GENERIC_ASSIGN_RE.lastIndex = 0;
   out = out.replace(GENERIC_ASSIGN_RE, (full, lhs, quote, val) => {
     if (SENSITIVE_LHS_RE.test(lhs) && !PLACEHOLDER_RE.test(val) && shannonEntropy(val) >= 3.3) {

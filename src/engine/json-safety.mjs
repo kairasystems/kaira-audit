@@ -80,7 +80,11 @@ export function isWindowsReservedDeviceName(value) {
   if (typeof value !== 'string' || !value.trim()) return false;
   const segments = value.split(/[/\\]/);
   for (const rawSeg of segments) {
-    const trimmed = rawSeg.replace(/[. ]+$/g, '');
+    let end = rawSeg.length;
+    while (end > 0 && (rawSeg[end - 1] === '.' || rawSeg[end - 1] === ' ')) {
+      end -= 1;
+    }
+    const trimmed = rawSeg.slice(0, end);
     if (!trimmed) continue;
     const dotIdx = trimmed.indexOf('.');
     const base = dotIdx >= 0 ? trimmed.slice(0, dotIdx) : trimmed;

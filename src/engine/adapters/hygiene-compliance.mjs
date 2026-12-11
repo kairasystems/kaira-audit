@@ -237,11 +237,24 @@ function extractSpdxTokens(expr) {
   if (typeof expr !== 'string') return [];
   const trimmed = expr.trim();
   if (!trimmed || trimmed === 'UNLICENSED' || /^SEE LICENSE IN \S+$/i.test(trimmed)) return [];
-  return trimmed
-    .replace(/[()]/g, ' ')
-    .split(/\s+(?:OR|AND)\s+/i)
-    .map((s) => s.trim().replace(/\+$/, ''))
-    .filter(Boolean);
+  const words = trimmed.replace(/[()]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const tokens = [];
+  let current = [];
+  for (const word of words) {
+    const upper = word.toUpperCase();
+    if (upper === 'OR' || upper === 'AND') {
+      if (current.length > 0) {
+        tokens.push(current.join(' ').replace(/\+$/, ''));
+        current = [];
+      }
+    } else {
+      current.push(word);
+    }
+  }
+  if (current.length > 0) {
+    tokens.push(current.join(' ').replace(/\+$/, ''));
+  }
+  return tokens.filter(Boolean);
 }
 
 function getTomlSectionLines(content, sectionName) {
@@ -249,7 +262,8 @@ function getTomlSectionLines(content, sectionName) {
   const out = [];
   let inTarget = false;
   for (const raw of lines) {
-    const line = raw.replace(/#.*$/, '').trim();
+    const hashIdx = raw.indexOf('#');
+    const line = (hashIdx >= 0 ? raw.slice(0, hashIdx) : raw).trim();
     const secMatch = /^\[([^\]]+)\]$/.exec(line);
     if (secMatch) {
       inTarget = secMatch[1].trim() === sectionName;

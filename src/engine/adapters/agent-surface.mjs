@@ -55,7 +55,7 @@ function hasExfilOrPipePattern(line) {
 }
 
 const BROAD_TEXT_PERMISSION_RE =
-  /\b(?:Bash\(\s*\*\s*\)|Shell\(\s*\*\s*\)|Write\(\s*\/\s*\*?\s*\)|dangerouslySkipPermissions\s*[:=]\s*true|autoApprove\s*[:=]\s*true|approvalPolicy\s*[:=]\s*["']never["']|sandbox\s*[:=]\s*["']danger-full-access["'])/i;
+  /\b(?:Bash\(\s{0,16}\*\s{0,16}\)|Shell\(\s{0,16}\*\s{0,16}\)|Write\(\s{0,16}\/\s{0,16}(?:\*\s{0,16})?\)|dangerouslySkipPermissions\s{0,16}[:=]\s{0,16}true|autoApprove\s{0,16}[:=]\s{0,16}true|approvalPolicy\s{0,16}[:=]\s{0,16}["']never["']|sandbox\s{0,16}[:=]\s{0,16}["']danger-full-access["'])/i;
 
 /**
  * Returns true if the repository-relative path is an AI agent or hook configuration surface.

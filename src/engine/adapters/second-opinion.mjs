@@ -505,13 +505,25 @@ export function assembleScrubbedContextPacket({
   };
 }
 
+function extractFencedBlock(text) {
+  const openIdx = text.indexOf('```');
+  if (openIdx < 0) return null;
+  let bodyStart = openIdx + 3;
+  if (text.slice(bodyStart, bodyStart + 4).toLowerCase() === 'json') {
+    bodyStart += 4;
+  }
+  const closeIdx = text.indexOf('```', bodyStart);
+  if (closeIdx < 0) return null;
+  return text.slice(bodyStart, closeIdx).trim();
+}
+
 function extractJsonObject(rawStdout) {
   if (typeof rawStdout !== 'string') return null;
   const trimmed = rawStdout.trim();
   if (!trimmed) return null;
 
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const fenced = extractFencedBlock(trimmed);
+  const candidate = fenced !== null ? fenced : trimmed;
   try {
     return parseJsonSafe(candidate, { ...CONFIG_JSON_LIMITS, label: 'second-opinion' });
   } catch (err) {
