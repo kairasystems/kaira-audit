@@ -59,45 +59,6 @@ export async function assertNoSymlinkEscape(rootDir, targetPath) {
   }
 }
 
-export function assertNoSymlinkEscapeSync(rootDir, targetPath) {
-  const absRoot = resolve(rootDir);
-  const absTarget = resolve(targetPath);
-  const rel = relative(absRoot, absTarget);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    throw new Error(`Target path escapes root directory: ${targetPath}`);
-  }
-  let realRoot;
-  try {
-    realRoot = fs.realpathSync(absRoot);
-  } catch {
-    realRoot = absRoot;
-  }
-  const parts = rel.split(sep).filter(Boolean);
-  let cur = absRoot;
-  let deepestExisting = absRoot;
-  for (const part of parts) {
-    cur = join(cur, part);
-    try {
-      const st = fs.lstatSync(cur);
-      if (st.isSymbolicLink()) {
-        throw new Error(`Symlink escape blocked at path component: ${part}`);
-      }
-      deepestExisting = cur;
-    } catch (err) {
-      if (err && err.code === 'ENOENT') break;
-      throw err;
-    }
-  }
-  try {
-    const realExisting = fs.realpathSync(deepestExisting);
-    if (!pathIsInsideRoot(realRoot, realExisting)) {
-      throw new Error(`Resolved target escapes root directory: ${targetPath}`);
-    }
-  } catch (err) {
-    if (!err || err.code !== 'ENOENT') throw err;
-  }
-}
-
 export async function writeFileAtomic(filePath, content, { mode } = {}) {
   await mkdir(dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;

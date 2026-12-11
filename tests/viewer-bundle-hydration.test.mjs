@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -9,7 +9,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..');
 
 async function loadKairaUiHelpers() {
-  const html = await readFile(join(repoRoot, 'index.html'), 'utf8');
+  const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
   const startMarker = '// ===== KAIRA_UI_HELPERS_START =====';
   const endMarker = '// ===== KAIRA_UI_HELPERS_END =====';
   const startIdx = html.indexOf(startMarker);
@@ -137,8 +137,8 @@ test('normalizeSarifFindingsFromBundle, analysisDataFromBundle, and filterTriage
   assert.equal(byAdapter[0].ruleId, 'graph-ast/dynamic-eval');
 });
 
-test('index.html inline script parses cleanly and includes Prototype C + Modern Web Guidance bundle touchpoints', async () => {
-  const html = await readFile(join(repoRoot, 'index.html'), 'utf8');
+test('index.html inline script parses cleanly and includes Prototype C + Modern Web Guidance bundle touchpoints', () => {
+  const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
   const startMark = '<script type="text/babel">';
   const start = html.indexOf(startMark);
   const end = html.lastIndexOf('</script>');

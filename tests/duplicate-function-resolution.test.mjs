@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -7,7 +7,7 @@ import vm from 'node:vm';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..');
-const htmlSource = await readFile(join(repoRoot, 'index.html'), 'utf8');
+const htmlSource = readFileSync(join(repoRoot, 'index.html'), 'utf8');
 const startMarker = '// ===== CODEFLOW_ANALYZER_START =====';
 const endMarker = '// ===== CODEFLOW_ANALYZER_END =====';
 const parserStart = htmlSource.indexOf(startMarker);

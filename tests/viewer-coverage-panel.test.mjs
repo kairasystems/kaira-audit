@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -205,8 +206,8 @@ test('loadBundleFromDir loads 4-file v2 bundle, preserves legacy 3-file v1 compa
   );
 });
 
-test('index.html KAIRA_UI_HELPERS and Coverage panel markup handle v2 coverage ledgers and legacy v1 bundles', async () => {
-  const html = await readFile(join(repoRoot, 'index.html'), 'utf8');
+test('index.html KAIRA_UI_HELPERS and Coverage panel markup handle v2 coverage ledgers and legacy v1 bundles', () => {
+  const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
   const startMarker = '// ===== KAIRA_UI_HELPERS_START =====';
   const endMarker = '// ===== KAIRA_UI_HELPERS_END =====';
   const startIdx = html.indexOf(startMarker);

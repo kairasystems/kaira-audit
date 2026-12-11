@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathIsInsideRoot } from './fs/atomic.mjs';
@@ -39,7 +40,7 @@ function isSafeRepoPath(p) {
  * Computes the SHA-256 hex digest of a file on disk.
  */
 export async function hashFileSha256(absPath) {
-  const bytes = await fs.readFile(absPath);
+  const bytes = readFileSync(absPath);
   return createHash('sha256').update(bytes).digest('hex');
 }
 

@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { assertNoSymlinkEscape } from './fs/atomic.mjs';
+import { resolveDefaultLlmCacheDir } from './llm-cache.mjs';
 import {
   HARDENED_GIT_ENV,
   HARDENED_GIT_PREFIX,
@@ -668,16 +667,7 @@ export async function runAudit(options = {}) {
       verifierBatchSize: options.llmVerifierBatchSize,
       minConfidence: options.llmMinConfidence || llmCfg.minConfidence || 'medium',
       topK: options.llmTopK || llmCfg.topK || 8,
-      cacheDir:
-        options.llmCacheDir ||
-        join(
-          process.env.XDG_CACHE_HOME ||
-            process.env.LOCALAPPDATA ||
-            (os.homedir() ? join(os.homedir(), '.cache') : os.tmpdir()),
-          'kaira-audit-cache',
-          'llm',
-          crypto.createHash('sha256').update(repoRoot).digest('hex').slice(0, 16)
-        ),
+      cacheDir: options.llmCacheDir || resolveDefaultLlmCacheDir(repoRoot),
       cacheTtlDays: llmCfg.cacheTtlDays,
       noCache: Boolean(options.noCache),
       dryRun: Boolean(options.llmDryRun),

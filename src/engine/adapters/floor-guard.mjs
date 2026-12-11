@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
-import { runHardenedGit } from '../process-utils.mjs';
+import { isSafeGitRef, runHardenedGit } from '../process-utils.mjs';
 
 const SUPPRESSIONS_RE =
   /@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable|biome-ignore|oxlint-disable|#\s*noqa|#\s*type:\s*ignore|istanbul ignore|c8 ignore|nosemgrep|gitleaks:allow|Stryker disable/;
@@ -17,10 +17,6 @@ const IS_SELF_GUARD_RE = /(?:^|\/)(?:floor-guard|test-guards)\.mjs$/;
 async function runGit(args, cwd) {
   const res = await runHardenedGit(args, cwd, 15000);
   return res ? res.stdout : null;
-}
-
-function isSafeGitRef(ref) {
-  return typeof ref === 'string' && ref.length > 0 && !ref.startsWith('-') && !/[\0\s]/.test(ref);
 }
 
 function loadConstraintsIgnore(repoRoot) {

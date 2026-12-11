@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,7 @@ import vm from 'node:vm';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..');
 const fixtureRoot = join(__dirname, 'fixtures', 'pascal-world');
-const html = await readFile(join(repoRoot, 'index.html'), 'utf8');
+const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
 const start = html.indexOf('// ===== CODEFLOW_ANALYZER_START =====');
 const end = html.indexOf('// ===== CODEFLOW_ANALYZER_END =====', start);
 const context = {

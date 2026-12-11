@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import path, { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pathIsInsideRoot } from '../engine/fs/atomic.mjs';
 import {
@@ -226,7 +227,7 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
   const bundleJson = JSON.stringify(bundle);
   const indexHtmlPath = join(resolve(uiRoot), 'index.html');
   const vendorRoot = join(resolve(uiRoot), 'vendor');
-  const indexHtml = await fs.readFile(indexHtmlPath);
+  const indexHtml = readFileSync(indexHtmlPath);
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -284,7 +285,7 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
         }
         const ext = extname(safeFile).toLowerCase();
         const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-        const bytes = await fs.readFile(safeFile);
+        const bytes = readFileSync(safeFile);
         res.writeHead(200, {
           ...VIEWER_SECURITY_HEADERS,
           'Content-Type': contentType,

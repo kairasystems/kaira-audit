@@ -32,6 +32,10 @@ export function buildScrubbedEnv(extra = {}, allowKeys = null) {
   return { ...env, ...extra };
 }
 
+export function isSafeGitRef(ref) {
+  return typeof ref === 'string' && ref.length > 0 && !ref.startsWith('-') && !/[\0\s]/.test(ref);
+}
+
 export const HARDENED_GIT_PREFIX = [
   '-c', 'core.fsmonitor=false',
   '-c', 'core.pager=cat',

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const htmlSource = await readFile(join(__dirname, '..', 'index.html'), 'utf8');
+const htmlSource = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const startMarker = '// ===== CODEFLOW_CANVAS_START =====';
 const endMarker = '// ===== CODEFLOW_CANVAS_END =====';
 const start = htmlSource.indexOf(startMarker);

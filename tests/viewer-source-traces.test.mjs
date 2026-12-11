@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,8 +100,8 @@ function makeTraceSarifLog() {
   });
 }
 
-test('index.html KAIRA_UI_HELPERS extract and build 2D/3D directional source traces with reduced-motion support', async () => {
-  const html = await readFile(join(repoRoot, 'index.html'), 'utf8');
+test('index.html KAIRA_UI_HELPERS extract and build 2D/3D directional source traces with reduced-motion support', () => {
+  const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
   const startMarker = '// ===== KAIRA_UI_HELPERS_START =====';
   const endMarker = '// ===== KAIRA_UI_HELPERS_END =====';
   const startIdx = html.indexOf(startMarker);

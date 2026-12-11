@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import fs, { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path, { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,7 +87,7 @@ async function checkVendorAssets(packageRoot, verifyHashes) {
     const assetPath = join(vendorRoot, asset.file);
     let bytes;
     try {
-      bytes = await readFile(assetPath);
+      bytes = readFileSync(assetPath);
     } catch {
       missingAssets.push(asset.file);
       continue;

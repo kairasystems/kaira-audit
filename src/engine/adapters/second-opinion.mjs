@@ -11,7 +11,7 @@ import { pathIsInsideRoot } from '../fs/atomic.mjs';
 import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
 import { CONFIG_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
-import { buildScrubbedEnv, findBinaryOnPath, runHardenedGit } from '../process-utils.mjs';
+import { buildScrubbedEnv, findBinaryOnPath, isSafeGitRef, runHardenedGit } from '../process-utils.mjs';
 import { scrubPiiString } from './hygiene-compliance.mjs';
 import { isBinaryBuffer } from './shared.mjs';
 import {
@@ -23,6 +23,7 @@ import {
   DEFAULT_CACHE_TTL_DAYS,
   computeLlmCacheKey,
   readLlmCache,
+  resolveDefaultLlmCacheDir,
   writeLlmCache,
 } from '../llm-cache.mjs';
 
@@ -220,10 +221,6 @@ function resolveRealRepoRoot(repoRoot) {
     void err;
   }
   return realRepoRoot;
-}
-
-function isSafeGitRef(ref) {
-  return typeof ref === 'string' && ref.length > 0 && !ref.startsWith('-') && !/[\0\s]/.test(ref);
 }
 
 function scrubPacketText(text) {
@@ -1269,16 +1266,7 @@ export async function runSecondOpinionAdapter({
     contextPacketHash: packet.hash,
   });
 
-  const effectiveCacheDir =
-    cacheDir ||
-    path.join(
-      process.env.XDG_CACHE_HOME ||
-        process.env.LOCALAPPDATA ||
-        (os.homedir() ? path.join(os.homedir(), '.cache') : os.tmpdir()),
-      'kaira-audit-cache',
-      'llm',
-      crypto.createHash('sha256').update(path.resolve(repoRoot || '.')).digest('hex').slice(0, 16)
-    );
+  const effectiveCacheDir = cacheDir || resolveDefaultLlmCacheDir(repoRoot);
 
   if (dryRun) {
     const dryCached = !noCache ? readLlmCache(effectiveCacheDir, hunterCacheKey, { ttlDays: cacheTtlDays }) : null;

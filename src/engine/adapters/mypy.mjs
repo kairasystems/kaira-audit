@@ -32,7 +32,7 @@ export const mypyAdapter = {
       try {
         item = parseJsonSafe(line, { ...CONFIG_JSON_LIMITS, label: 'mypy' });
       } catch (err) {
-        if (err instanceof JsonSafetyError) throw err;
+        if (err instanceof JsonSafetyError && err.code !== 'SYNTAX') throw err;
         continue;
       }
       const sev = String(item.severity || 'error').toLowerCase();

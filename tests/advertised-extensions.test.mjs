@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { isIncluded as isWatchableFile } from '../src/engine/graph/parsers.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..');
-const html = await readFile(join(repoRoot, 'index.html'), 'utf8');
+const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
 const start = html.indexOf('// ===== CODEFLOW_ANALYZER_START =====');
 const end = html.indexOf('// ===== CODEFLOW_ANALYZER_END =====', start);
 const context = {

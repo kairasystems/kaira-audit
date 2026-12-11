@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-11
+
+### Fixed
+- **Node 18 + WSL2 9P/`bwrap` file-read compatibility:** Passed explicit byte offset `total` in `readJsonFileSafe` and `readJsonFileSafeSync` (`src/engine/json-safety.mjs`), and switched large-file reads (`index.html`, `/vendor/*`, `doctor`, `coverage-ledger`, and test fixtures) to `readFileSync` to prevent Node `v18.19.1` `fs/promises` read loops and silent buffer corruption on 9P mounts.
+- **NDJSON adapter normalization:** Distinguished `JsonSafetyError` `code` (`'SYNTAX'` vs `'LIMIT'`) so `clippy` and `mypy` skip non-JSON compiler status lines while still failing closed on safety-limit violations.
+- **Code simplification & cleanup:** Deduplicated `resolveDefaultLlmCacheDir` (`src/engine/llm-cache.mjs`) and `isSafeGitRef` (`src/engine/process-utils.mjs`), and removed dead `assertNoSymlinkEscapeSync` and unused imports.
+
 ## [1.0.3] - 2026-12-11
 
 ### Security

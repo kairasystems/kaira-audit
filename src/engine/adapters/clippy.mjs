@@ -66,7 +66,7 @@ export const clippyAdapter = {
       try {
         entry = parseJsonSafe(line, { ...CONFIG_JSON_LIMITS, label: 'clippy' });
       } catch (err) {
-        if (err instanceof JsonSafetyError) throw err;
+        if (err instanceof JsonSafetyError && err.code !== 'SYNTAX') throw err;
         continue;
       }
       if (entry.reason !== 'compiler-message' || !entry.message) continue;

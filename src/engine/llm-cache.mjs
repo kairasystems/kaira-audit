@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { writeFileAtomicSync } from './fs/atomic.mjs';
@@ -33,6 +34,19 @@ export function computeLlmCacheKey({
     String(contextPacketHash || ''),
   ].join('\0');
   return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+export function resolveDefaultLlmCacheDir(repoRoot) {
+  const cacheBase =
+    process.env.XDG_CACHE_HOME ||
+    process.env.LOCALAPPDATA ||
+    (os.homedir() ? path.join(os.homedir(), '.cache') : os.tmpdir());
+  const repoHash = crypto
+    .createHash('sha256')
+    .update(path.resolve(repoRoot || '.'))
+    .digest('hex')
+    .slice(0, 16);
+  return path.join(cacheBase, 'kaira-audit-cache', 'llm', repoHash);
 }
 
 function resolveCachePath(cacheDir, cacheKey) {

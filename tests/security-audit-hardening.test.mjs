@@ -33,12 +33,13 @@ import { clippyAdapter } from '../src/engine/adapters/clippy.mjs';
 import { mypyAdapter } from '../src/engine/adapters/mypy.mjs';
 import { gitleaksAdapter } from '../src/engine/adapters/gitleaks.mjs';
 import { scanAgentSurfaceFiles } from '../src/engine/adapters/agent-surface.mjs';
+import { JsonSafetyError } from '../src/engine/json-safety.mjs';
 import { containsSecretPattern } from '../src/engine/redaction.mjs';
 import { assertNoSymlinkEscape, writeFileAtomic } from '../src/engine/fs/atomic.mjs';
 import { findStronglyConnectedComponents } from '../src/engine/graph/metrics.mjs';
 import { detectSecurity } from '../src/engine/graph/security-rules.mjs';
 import { buildCoverageLedger } from '../src/engine/coverage-ledger.mjs';
-import { createViewerServer, isAllowedCliRequest, loadBundleFromDir } from '../src/viewer/server.mjs';
+import { createViewerServer, isAllowedCliRequest } from '../src/viewer/server.mjs';
 import { writeAuditBundle } from '../src/engine/bundle.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -188,8 +189,8 @@ test('security-audit: viewer server sends CSP/framing/CORP headers and blocks cr
   assert.equal(crossRes.status, 403);
 });
 
-test('security-audit: index.html escapes 3D nodeLabel fields and Mermaid HTML tags', async () => {
-  const html = await readFile(join(repoRoot, 'index.html'), 'utf8');
+test('security-audit: index.html escapes 3D nodeLabel fields and Mermaid HTML tags', () => {
+  const html = fs.readFileSync(join(repoRoot, 'index.html'), 'utf8');
   assert.match(html, /escapeHtml\(node\.name\)/);
   assert.match(html, /escapeHtml\(node\.folder\)/);
   assert.match(html, /escapeHtml\(node\.layer\)/);
@@ -398,4 +399,40 @@ test('security-audit: globMatches, agent-surface, security-rules, Tarjan SCC, an
   const dataUnit = ledger.units.find((u) => u.attackClass === 'DATA-ISOLATION-AND-LIFECYCLE');
   assert.ok(dataUnit);
   assert.notEqual(dataUnit.priorStatus, 'prior_covered_same_source');
+});
+
+test('security-audit: clippy and mypy NDJSON normalization skips non-JSON lines but throws on JsonSafetyError limits', () => {
+  const clippyOut = [
+    'Compiling demo v0.1.0 (/repo)',
+    JSON.stringify({
+      reason: 'compiler-message',
+      message: {
+        level: 'warning',
+        message: 'unused var',
+        code: { code: 'dead_code' },
+        spans: [{ file_name: 'src/lib.rs', line_start: 4, column_start: 2, is_primary: true }],
+      },
+    }),
+  ].join('\n');
+  const clippyRes = clippyAdapter.normalize(clippyOut, '', { repoRoot: '/repo' });
+  assert.equal(clippyRes.length, 1);
+  assert.equal(clippyRes[0].ruleId, 'clippy/dead_code');
+
+  const mypyOut = [
+    'Success: no issues found? status line',
+    JSON.stringify({ file: 'app.py', line: 2, column: 1, message: 'bad type', code: 'arg-type', severity: 'error' }),
+  ].join('\n');
+  const mypyRes = mypyAdapter.normalize(mypyOut, '', { repoRoot: '/repo' });
+  assert.equal(mypyRes.length, 1);
+  assert.equal(mypyRes[0].ruleId, 'mypy/arg-type');
+
+  const tooDeep = '['.repeat(70) + '1' + ']'.repeat(70);
+  assert.throws(
+    () => clippyAdapter.normalize(tooDeep, '', { repoRoot: '/repo' }),
+    (err) => err instanceof JsonSafetyError && err.code === 'LIMIT'
+  );
+  assert.throws(
+    () => mypyAdapter.normalize(tooDeep, '', { repoRoot: '/repo' }),
+    (err) => err instanceof JsonSafetyError && err.code === 'LIMIT'
+  );
 });

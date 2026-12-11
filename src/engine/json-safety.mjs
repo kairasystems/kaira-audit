@@ -22,9 +22,10 @@ export const ARTIFACT_JSON_LIMITS = Object.freeze({
 });
 
 export class JsonSafetyError extends Error {
-  constructor(message) {
+  constructor(message, code = 'LIMIT') {
     super(escapeDiagnosticText(message));
     this.name = 'JsonSafetyError';
+    this.code = code;
     this.exitCode = 2;
   }
 }
@@ -300,7 +301,7 @@ export function parseJsonSafe(input, options = {}) {
   } catch (err) {
     const posMatch = /\bposition\s+(\d+)\b/i.exec(String(err?.message || ''));
     const posSuffix = posMatch ? ` at position ${posMatch[1]}` : '';
-    throw new JsonSafetyError(`Invalid JSON in ${limits.label}${posSuffix}`);
+    throw new JsonSafetyError(`Invalid JSON in ${limits.label}${posSuffix}`, 'SYNTAX');
   }
 }
 
@@ -325,7 +326,7 @@ export async function readJsonFileSafe(filePath, options = {}) {
     let total = 0;
     const chunkBuf = Buffer.allocUnsafe(Math.min(65536, maxRead));
     while (total < maxRead) {
-      const { bytesRead } = await fh.read(chunkBuf, 0, Math.min(chunkBuf.length, maxRead - total), null);
+      const { bytesRead } = await fh.read(chunkBuf, 0, Math.min(chunkBuf.length, maxRead - total), total);
       if (bytesRead <= 0) break;
       chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
       total += bytesRead;
@@ -361,7 +362,7 @@ export function readJsonFileSafeSync(filePath, options = {}) {
     let total = 0;
     const chunkBuf = Buffer.allocUnsafe(Math.min(65536, maxRead));
     while (total < maxRead) {
-      const bytesRead = fs.readSync(fd, chunkBuf, 0, Math.min(chunkBuf.length, maxRead - total), null);
+      const bytesRead = fs.readSync(fd, chunkBuf, 0, Math.min(chunkBuf.length, maxRead - total), total);
       if (bytesRead <= 0) break;
       chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
       total += bytesRead;
