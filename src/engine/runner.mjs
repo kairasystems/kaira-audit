@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { assertNoSymlinkEscape } from './fs/atomic.mjs';
 import {
   HARDENED_GIT_ENV,
   HARDENED_GIT_PREFIX,
@@ -292,6 +295,9 @@ function readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPa
 export async function runAudit(options = {}) {
   const repoRoot = resolve(options.repoRoot || process.cwd());
   const outDir = resolve(options.outDir || join(repoRoot, '.kaira-audit'));
+  if (!options.outDir) {
+    await assertNoSymlinkEscape(repoRoot, outDir);
+  }
   const toolVersion = options.toolVersion || '1.0.1';
   const formats = normalizeScanFormats(options.formats);
 
@@ -333,7 +339,6 @@ export async function runAudit(options = {}) {
   const surfaceCuesSet = new Set();
   let agentSurfaceFiles = [];
 
-  // 1. Built-in graph-ast adapter
   if (selectedSet.has('graph-ast')) {
     const graphRes = await graphAstAdapter.run({
       repoRoot,
@@ -352,7 +357,6 @@ export async function runAudit(options = {}) {
     });
   }
 
-  // 2. Built-in working-tree secret detector
   if (selectedSet.has('secrets')) {
     const secretFiles = readWorkingTreeFilesForSecrets(repoRoot, excludePatterns, functionsByPath);
     const secretFindings = scanWorkingTreeSecrets(secretFiles);
@@ -365,7 +369,6 @@ export async function runAudit(options = {}) {
     });
   }
 
-  // 2b. Built-in unicode-smuggle detector
   if (selectedSet.has('unicode-smuggle')) {
     const uniRes = await unicodeSmuggleAdapter.run({
       repoRoot,
@@ -380,7 +383,6 @@ export async function runAudit(options = {}) {
     });
   }
 
-  // 2c. Built-in agent-surface detector
   if (selectedSet.has('agent-surface')) {
     const agentRes = await agentSurfaceAdapter.run({
       repoRoot,
@@ -399,7 +401,6 @@ export async function runAudit(options = {}) {
     });
   }
 
-  // 2d. Built-in hygiene-compliance detector
   if (selectedSet.has('hygiene-compliance')) {
     const hcRes = await hygieneComplianceAdapter.run({
       repoRoot,
@@ -414,7 +415,6 @@ export async function runAudit(options = {}) {
     });
   }
 
-  // 3. Built-in floor-guard adapter
   if (selectedSet.has('floor-guard')) {
     const fgRes = await floorGuardAdapter.run({
       repoRoot,
@@ -432,7 +432,6 @@ export async function runAudit(options = {}) {
     });
   }
 
-  // 3b. Built-in git-forensics adapter
   let headBlobOids = null;
   let headCommitSha = null;
   let headFilePaths = null;
@@ -477,9 +476,8 @@ export async function runAudit(options = {}) {
     }
   }
 
-  // 4. External static/SAST/dependency adapters
   const repoFilePaths = collectRepoFiles(repoRoot, { excludePatterns }).map((f) => f.path);
-  const findBin = options.binaryFinder || ((bin) => findBinaryOnPath(bin, { pathEnv: options.pathEnv }));
+  const findBin = options.binaryFinder || ((bin) => findBinaryOnPath(bin, { pathEnv: options.pathEnv, excludeDir: repoRoot }));
   const execCmd = options.commandRunner || runExternalCommand;
   const externalContext = {
     repoRoot,
@@ -670,7 +668,16 @@ export async function runAudit(options = {}) {
       verifierBatchSize: options.llmVerifierBatchSize,
       minConfidence: options.llmMinConfidence || llmCfg.minConfidence || 'medium',
       topK: options.llmTopK || llmCfg.topK || 8,
-      cacheDir: options.llmCacheDir || join(outDir, 'cache', 'llm'),
+      cacheDir:
+        options.llmCacheDir ||
+        join(
+          process.env.XDG_CACHE_HOME ||
+            process.env.LOCALAPPDATA ||
+            (os.homedir() ? join(os.homedir(), '.cache') : os.tmpdir()),
+          'kaira-audit-cache',
+          'llm',
+          crypto.createHash('sha256').update(repoRoot).digest('hex').slice(0, 16)
+        ),
       cacheTtlDays: llmCfg.cacheTtlDays,
       noCache: Boolean(options.noCache),
       dryRun: Boolean(options.llmDryRun),
@@ -707,7 +714,6 @@ export async function runAudit(options = {}) {
     });
   }
 
-  // Mandatory central redaction -> fingerprinting -> scoring -> baseline & waivers
   const allFindings = [];
   const processedRuns = rawRuns.map((run) => {
     const redacted = (run.findings || []).map((f) => redactFinding({ ...f, adapterId: run.adapterId }));

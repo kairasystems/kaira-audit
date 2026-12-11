@@ -285,12 +285,11 @@ export function detectSecurity(files, archetypeInfo = null) {
     const codeOnly = stripLiterals(stripped, isPy);
     const codeOnlyLines = codeOnly.split('\n');
 
-    // 1. SQL Injection (production code files only)
     const hasSqlConcat =
       !isTestOrFixture &&
-      (/\b(?:query|execute|raw)\s*\(\s*['"`][^'"`]*['"`]\s*\+/.test(stripped) ||
-        /\b(?:query|execute|raw)\s*\(\s*`[^`]*\$\{[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*`/i.test(stripped) ||
-        /\b(?:query|execute|raw)\s*\(\s*`[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{/i.test(stripped));
+      (/\b(?:query|execute|raw)\s*\(\s*['"`][^'"`]{0,512}['"`]\s*\+/.test(stripped) ||
+        /\b(?:query|execute|raw)\s*\(\s*`[^`]{0,512}\$\{[^`]{0,512}\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]{0,512}`/i.test(stripped) ||
+        /\b(?:query|execute|raw)\s*\(\s*`[^`]{0,512}\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]{0,512}\$\{/i.test(stripped));
     if (hasSqlConcat) {
       findings.push({
         ruleId: 'graph-ast/sql-injection',
@@ -304,7 +303,6 @@ export function detectSecurity(files, archetypeInfo = null) {
       });
     }
 
-    // 2. XSS sink (non-test/fixture code files)
     if (!isTestOrFixture) {
       const hasInnerHtml = /\binnerHTML\s*=/.test(codeOnly);
       const hasDangerousHtml = /\bdangerouslySetInnerHTML\b/.test(codeOnly);
@@ -336,7 +334,6 @@ export function detectSecurity(files, archetypeInfo = null) {
       }
     }
 
-    // 3. Dynamic eval() (word-boundary, comment/literal-stripped, production code)
     if (!isPy && !isTestOrFixture && /\beval\s*\(/.test(codeOnly)) {
       findings.push({
         ruleId: 'graph-ast/dynamic-eval',
@@ -350,7 +347,6 @@ export function detectSecurity(files, archetypeInfo = null) {
       });
     }
 
-    // 4. Function constructor (word-boundary, comment/literal-stripped, production code)
     if (!isPy && !isTestOrFixture && /\b(?:new\s+)?Function\s*\(/.test(codeOnly)) {
       findings.push({
         ruleId: 'graph-ast/function-constructor',
@@ -364,10 +360,9 @@ export function detectSecurity(files, archetypeInfo = null) {
       });
     }
 
-    // 5. Shell-invoking child_process calls (never flags safe execFile/execFileSync or regex.exec)
     if (!isPy && !isTestOrFixture) {
       const hasShellExec =
-        /\bimport\s*\{[^}]*\bexec(?:Sync)?\b[^}]*\}\s*from\s*['"](?:node:)?child_process['"]/.test(stripped) ||
+        /\bimport\s*\{[^}]{0,512}\bexec(?:Sync)?\b[^}]{0,512}\}\s*from\s*['"](?:node:)?child_process['"]/.test(stripped) ||
         /\b(?:child_process|cp)\s*\.\s*exec(?:Sync)?\s*\(/.test(codeOnly) ||
         /\bexecSync\s*\(/.test(codeOnly) ||
         /\bshell\s*:\s*true\b/.test(codeOnly);
@@ -385,7 +380,6 @@ export function detectSecurity(files, archetypeInfo = null) {
       }
     }
 
-    // 5b. Node ESM option injection, ReDoS, and symlink traversal checks (production code)
     if (!isPy && !isTestOrFixture) {
       const optInjLine = findNodeOptionInjectionLine(stripped);
       if (optInjLine > 0) {
@@ -436,7 +430,6 @@ export function detectSecurity(files, archetypeInfo = null) {
       }
     }
 
-    // 6. Debug console statements (suppressed in CLI archetypes, scripts/, bin/, shebangs, and tests)
     if (!isPy && !isCli && !isTestOrFixture) {
       const consoleHits = stripped.match(/\bconsole\.(?:log|debug|info)\s*\(/g) || [];
       if (consoleHits.length > 3) {
@@ -453,7 +446,6 @@ export function detectSecurity(files, archetypeInfo = null) {
       }
     }
 
-    // 7. VBA-only security checks (strictly gated by isVBA)
     if (isVBA(filePath)) {
       if (/\bSendKeys\s*\(/i.test(stripped)) {
         findings.push({
@@ -518,7 +510,6 @@ export function detectSecurity(files, archetypeInfo = null) {
       }
     }
 
-    // 8. Python-only security checks (against codeOnly so string literals are excluded)
     if (isPy) {
       if (/\beval\s*\(/.test(codeOnly)) {
         findings.push({

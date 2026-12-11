@@ -10,15 +10,49 @@ export const clippyAdapter = {
   profiles: ['deep'],
   binaries: ['cargo'],
   defaultTimeoutMs: 120000,
-  detectEligibility(repoRoot, files = []) {
+  detectEligibility(repoRoot, files = [], _adapterCfg = {}, context = {}) {
     const hasCargo = files.includes('Cargo.toml') || fs.existsSync(join(repoRoot, 'Cargo.toml'));
-    return hasCargo
-      ? { eligible: true, reason: 'found Cargo.toml' }
-      : { eligible: false, reason: 'no Cargo.toml found' };
+    if (!hasCargo) {
+      return { eligible: false, reason: 'no Cargo.toml found' };
+    }
+    const execTriggers = ['build.rs', '.cargo/config.toml', '.cargo/config'];
+    const hasExecTrigger = execTriggers.some(
+      (rel) => files.includes(rel) || files.some((f) => f.endsWith(`/${rel}`)) || fs.existsSync(join(repoRoot, rel))
+    );
+    if (hasExecTrigger && context?.allowBuildScripts !== true) {
+      return {
+        eligible: false,
+        reason: 'skipped: Cargo build.rs or .cargo/config.toml present (untrusted build script execution blocked)',
+      };
+    }
+    const cargoTomlPath = join(repoRoot, 'Cargo.toml');
+    if (context?.allowBuildScripts !== true && fs.existsSync(cargoTomlPath)) {
+      try {
+        const lst = fs.lstatSync(cargoTomlPath);
+        if (lst.isSymbolicLink() || !lst.isFile() || lst.size > 512 * 1024) {
+          return { eligible: false, reason: 'skipped: Cargo.toml is symlinked or oversized' };
+        }
+        const cargoText = fs.readFileSync(cargoTomlPath, 'utf8');
+        if (
+          /\bproc-macro\s*=\s*true\b/i.test(cargoText) ||
+          /^\s*build\s*=\s*["']/m.test(cargoText) ||
+          /^\s*\[workspace\]/m.test(cargoText)
+        ) {
+          return {
+            eligible: false,
+            reason: 'skipped: Cargo.toml declares proc-macro, custom build script, or workspace',
+          };
+        }
+      } catch (err) {
+        void err;
+        return { eligible: false, reason: 'skipped: Cargo.toml is unreadable' };
+      }
+    }
+    return { eligible: true, reason: 'found Cargo.toml' };
   },
   buildCommand() {
     return {
-      args: ['clippy', '--message-format=json', '--quiet', '--all-targets'],
+      args: ['clippy', '--offline', '--message-format=json', '--quiet', '--all-targets'],
       okExitCodes: [0, 101],
     };
   },

@@ -22,7 +22,7 @@ export const SECRET_PATTERNS = [
   {
     id: 'private-key',
     name: 'Private Key Block',
-    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g,
+    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
   },
   { id: 'google-api-key', name: 'Google API Key', regex: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { id: 'slack-token', name: 'Slack Token', regex: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g },
@@ -76,16 +76,64 @@ export function containsSecretPattern(text) {
       return p.id;
     }
   }
+  if (/-----END [A-Z0-9 ]*PRIVATE KEY-----/.test(text)) {
+    return 'private-key';
+  }
+  if (/Authorization:\s*Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/i.test(text)) {
+    return 'bearer-token';
+  }
+  const urlCredMatch = /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^/\s@]{8,})@/i.exec(text);
+  if (urlCredMatch && !PLACEHOLDER_RE.test(urlCredMatch[1])) {
+    return 'url-credential';
+  }
   return null;
+}
+
+const PEM_HEADER_LINE_RE = /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/;
+const PEM_BODY_LINE_RE = /^(?:[A-Za-z0-9+/=]{16,}|(?:Proc-Type|DEK-Info):[^\r\n]*)$/;
+
+function redactTruncatedPemBlocks(text) {
+  if (!text.includes('-----BEGIN ')) return text;
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  let inTruncatedPem = false;
+  for (const line of lines) {
+    if (inTruncatedPem) {
+      if (PEM_BODY_LINE_RE.test(line.trim())) {
+        continue;
+      }
+      inTruncatedPem = false;
+    }
+    if (PEM_HEADER_LINE_RE.test(line)) {
+      out.push(line.replace(PEM_HEADER_LINE_RE, '[REDACTED:private-key]'));
+      inTruncatedPem = true;
+    } else {
+      out.push(line);
+    }
+  }
+  return out.join('\n');
 }
 
 export function scrubString(text) {
   if (typeof text !== 'string' || text.length === 0) return text;
-  let out = text;
+  let out = text.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    '[REDACTED:private-key]'
+  );
+  out = redactTruncatedPemBlocks(out);
   for (const p of SECRET_PATTERNS) {
     p.regex.lastIndex = 0;
     out = out.replace(p.regex, `[REDACTED:${p.id}]`);
   }
+  out = out.replace(/-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED:private-key]');
+  out = out.replace(
+    /Authorization:\s*Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi,
+    'Authorization: Bearer [REDACTED:bearer-token]'
+  );
+  out = out.replace(
+    /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]{8,})(@)/gi,
+    '$1[REDACTED:url-credential]$3'
+  );
   GENERIC_ASSIGN_RE.lastIndex = 0;
   out = out.replace(GENERIC_ASSIGN_RE, (full, lhs, quote, val) => {
     if (SENSITIVE_LHS_RE.test(lhs) && !PLACEHOLDER_RE.test(val) && shannonEntropy(val) >= 3.3) {
@@ -96,13 +144,23 @@ export function scrubString(text) {
   return out;
 }
 
+const PROTO_POLLUTE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function scrubDeep(value) {
   if (typeof value === 'string') return scrubString(value);
   if (Array.isArray(value)) return value.map((item) => scrubDeep(item));
   if (value && typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = scrubDeep(v);
+      if (PROTO_POLLUTE_KEYS.has(k)) continue;
+      const safeKey = scrubString(k);
+      if (PROTO_POLLUTE_KEYS.has(safeKey)) continue;
+      Object.defineProperty(out, safeKey, {
+        value: scrubDeep(v),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   }
@@ -143,8 +201,8 @@ export function isSecretExemptPath(relPath) {
 }
 
 export function formatRedactedSecretMessage(finding) {
-  const ruleName = finding.ruleName || finding.ruleId || 'secret';
-  const uri = finding.path || 'unknown';
+  const ruleName = scrubString(String(finding.ruleName || finding.ruleId || 'secret'));
+  const uri = scrubString(String(finding.path || 'unknown'));
   const line = finding.line || 1;
   if (finding.in_head === false && finding.commit_sha) {
     return `Potential ${ruleName} detected in Git history ${uri} (commit ${finding.commit_sha.slice(0, 12)}, content redacted)`;
@@ -153,8 +211,8 @@ export function formatRedactedSecretMessage(finding) {
 }
 
 export function formatRedactedPiiMessage(finding) {
-  const ruleName = finding.ruleName || finding.ruleId || 'PII';
-  const uri = finding.path || 'unknown';
+  const ruleName = scrubString(String(finding.ruleName || finding.ruleId || 'PII'));
+  const uri = scrubString(String(finding.path || 'unknown'));
   const line = finding.line || 1;
   return `Potential ${ruleName} detected in ${uri}:${line} (content redacted)`;
 }
@@ -169,6 +227,11 @@ function stripSensitiveFields(clean) {
   delete clean.conditions;
   delete clean.validationBlocker;
   delete clean.remediation;
+  delete clean.rationale;
+  delete clean.suggestedFix;
+  delete clean.crossedBoundary;
+  delete clean.impactedPrincipal;
+  delete clean.llmMeta;
   return clean;
 }
 
@@ -358,6 +421,12 @@ function walkAssertNoRawSecrets(value, pathLabel, contextLabel) {
   }
   if (value && typeof value === 'object') {
     for (const [k, v] of Object.entries(value)) {
+      const keyHit = containsSecretPattern(k);
+      if (keyHit) {
+        throw new PreWriteLeakGuardError(
+          `Pre-write leak guard aborted ${contextLabel}: unredacted secret pattern (${keyHit}) detected in key at ${pathLabel}`
+        );
+      }
       walkAssertNoRawSecrets(v, `${pathLabel}.${k}`, contextLabel);
     }
   }

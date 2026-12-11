@@ -8,11 +8,36 @@ const MAX_TABLE_ROWS = 100;
 function escapeMarkdownCell(value) {
   return escapeDiagnosticText(String(value ?? ''))
     .replace(/[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\\\')
     .replace(/\|/g, '\\|')
-    .replace(/`/g, '\\`')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')
+    .replace(/!/g, '\\!')
+    .replace(/`/g, '\\`')
     .trim();
+}
+
+function formatMarkdownCodeSpan(value, inTable = false) {
+  let clean = escapeDiagnosticText(String(value ?? ''))
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+  if (inTable) {
+    clean = clean.replace(/\|/g, '\\|');
+  }
+  const runs = clean.match(/`+/g) || [];
+  const maxRun = runs.reduce((m, r) => Math.max(m, r.length), 0);
+  const fence = '`'.repeat(maxRun + 1);
+  const needsPad = clean.startsWith('`') || clean.endsWith('`') || (clean.startsWith(' ') && clean.endsWith(' ') && clean.trim().length > 0);
+  return needsPad ? `${fence} ${clean} ${fence}` : `${fence}${clean}${fence}`;
+}
+
+function safeCount(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
 }
 
 function collectReportFindings(sarifLog) {
@@ -47,26 +72,26 @@ function collectReportFindings(sarifLog) {
 export function renderMarkdownReport({ sarifLog, manifest, coverageLedger = null } = {}) {
   assertSecretSafePayload({ sarifLog, manifest, coverageLedger }, 'report.md input');
 
-  const repoName = escapeDiagnosticText(manifest?.repo || 'repository');
-  const profile = escapeDiagnosticText(manifest?.profile || 'fast');
-  const toolVersion = escapeDiagnosticText(manifest?.toolVersion || '1.0.1');
-  const generatedAt = escapeDiagnosticText(manifest?.generatedAt || '');
+  const repoName = escapeMarkdownCell(manifest?.repo || 'repository');
+  const profile = formatMarkdownCodeSpan(manifest?.profile || 'fast');
+  const toolVersion = formatMarkdownCodeSpan(manifest?.toolVersion || '1.0.1');
+  const generatedAt = manifest?.generatedAt ? formatMarkdownCodeSpan(manifest.generatedAt) : '';
   const summary = manifest?.summary || { total: 0, errors: 0, warnings: 0, notes: 0, suppressed: 0 };
   const coverage = coverageLedger?.summary || summary.coverage || null;
 
   const lines = [
     `# Kaira Audit Report (${repoName})`,
     '',
-    `- **Profile:** \`${profile}\``,
-    `- **Tool Version:** \`${toolVersion}\``,
-    ...(generatedAt ? [`- **Generated At:** \`${generatedAt}\``] : []),
-    `- **Findings:** total=${summary.total}, errors=${summary.errors}, warnings=${summary.warnings}, notes=${summary.notes}, suppressed=${summary.suppressed}`,
+    `- **Profile:** ${profile}`,
+    `- **Tool Version:** ${toolVersion}`,
+    ...(generatedAt ? [`- **Generated At:** ${generatedAt}`] : []),
+    `- **Findings:** total=${safeCount(summary.total)}, errors=${safeCount(summary.errors)}, warnings=${safeCount(summary.warnings)}, notes=${safeCount(summary.notes)}, suppressed=${safeCount(summary.suppressed)}`,
     `- **Priority Model:** ${escapeDiagnosticText(PRIORITY_TRANSPARENCY_LABEL)}`,
   ];
 
   if (coverage) {
     lines.push(
-      `- **Coverage Ledger (${escapeDiagnosticText(coverageLedger?.completeness || 'partial')}):** total=${coverage.total}, covered=${coverage.covered}, candidate=${coverage.candidate}, planned=${coverage.planned}, blocked=${coverage.blocked}, not_applicable=${coverage.not_applicable}`
+      `- **Coverage Ledger (${escapeMarkdownCell(coverageLedger?.completeness || 'partial')}):** total=${safeCount(coverage.total)}, covered=${safeCount(coverage.covered)}, candidate=${safeCount(coverage.candidate)}, planned=${safeCount(coverage.planned)}, blocked=${safeCount(coverage.blocked)}, not_applicable=${safeCount(coverage.not_applicable)}`
     );
   }
 
@@ -82,7 +107,7 @@ export function renderMarkdownReport({ sarifLog, manifest, coverageLedger = null
     for (const row of shown) {
       const status = row.suppressed ? 'suppressed' : 'active';
       lines.push(
-        `| ${escapeMarkdownCell(row.level)} | \`${escapeMarkdownCell(row.ruleId)}\` | \`${escapeMarkdownCell(row.location)}\` | ${row.priorityScore} (${escapeMarkdownCell(row.priorityTier)}) | ${status} | ${escapeMarkdownCell(row.message)} |`
+        `| ${escapeMarkdownCell(row.level)} | ${formatMarkdownCodeSpan(row.ruleId, true)} | ${formatMarkdownCodeSpan(row.location, true)} | ${safeCount(row.priorityScore)} (${escapeMarkdownCell(row.priorityTier)}) | ${status} | ${escapeMarkdownCell(row.message)} |`
       );
     }
     if (rows.length > MAX_TABLE_ROWS) {

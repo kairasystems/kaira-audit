@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { ATTACK_PACK_IDS } from '../attack-packs/catalog.mjs';
 import { buildArchetypeAttackChecklist, truncateUtf8Safe } from '../attack-packs/checklists.mjs';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
+import { pathIsInsideRoot } from '../fs/atomic.mjs';
 import { DEFAULT_IGNORES } from '../fs/collect.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
 import { CONFIG_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
@@ -134,8 +135,12 @@ export function resolveVerifierEffort(verifierPreset, explicitEffort) {
 
 const DENIED_BASENAMES = new Set([
   '.env',
+  '.envrc',
   '.npmrc',
   '.netrc',
+  '.pypirc',
+  '.pgpass',
+  '.htpasswd',
   'package-lock.json',
   'pnpm-lock.yaml',
   'yarn.lock',
@@ -183,7 +188,14 @@ export function isPreSendDeniedPath(relPath) {
   const base = path.posix.basename(normalized).toLowerCase();
   if (DENIED_BASENAMES.has(base)) return true;
   if (base.startsWith('.env.')) return true;
-  if (base.startsWith('id_rsa') || base.startsWith('id_ed25519')) return true;
+  if (
+    base.startsWith('id_rsa') ||
+    base.startsWith('id_ed25519') ||
+    base.startsWith('id_ecdsa') ||
+    base.startsWith('id_dsa')
+  ) {
+    return true;
+  }
   const ext = path.posix.extname(base);
   if (DENIED_EXTS.has(ext)) return true;
   return false;
@@ -210,6 +222,10 @@ function resolveRealRepoRoot(repoRoot) {
   return realRepoRoot;
 }
 
+function isSafeGitRef(ref) {
+  return typeof ref === 'string' && ref.length > 0 && !ref.startsWith('-') && !/[\0\s]/.test(ref);
+}
+
 function scrubPacketText(text) {
   return scrubPiiString(scrubString(text));
 }
@@ -223,7 +239,7 @@ function readSafeRepoTextFile(repoRoot, realRepoRoot, relPath) {
     void err;
     return null;
   }
-  if (!lst.isFile() || lst.isSymbolicLink()) return null;
+  if (!lst.isFile() || lst.isSymbolicLink() || lst.size > 2 * 1024 * 1024) return null;
   let realFile;
   try {
     realFile = fs.realpathSync(absPath);
@@ -231,7 +247,7 @@ function readSafeRepoTextFile(repoRoot, realRepoRoot, relPath) {
     void err;
     return null;
   }
-  if (realFile !== realRepoRoot && !realFile.startsWith(realRepoRoot + path.sep)) return null;
+  if (!pathIsInsideRoot(realRepoRoot, realFile)) return null;
   let rawBuf;
   try {
     rawBuf = fs.readFileSync(realFile);
@@ -244,8 +260,9 @@ function readSafeRepoTextFile(repoRoot, realRepoRoot, relPath) {
 }
 
 async function collectDiffFilesIfAvailable(repoRoot, baseRef) {
+  if (baseRef && !isSafeGitRef(baseRef)) return { ok: false, files: [] };
   const args = baseRef
-    ? ['diff', '--no-textconv', '--no-ext-diff', '--name-only', '-z', baseRef]
+    ? ['diff', '--no-textconv', '--no-ext-diff', '--name-only', '-z', baseRef, '--']
     : ['status', '--porcelain', '-z'];
   const res = await runHardenedGit(args, repoRoot, 10000);
   if (!res) return { ok: false, files: [] };
@@ -342,6 +359,7 @@ function extractHunkLineRanges(diffText) {
 
 async function collectDiffHunksByFile(repoRoot, baseRef, diffFiles) {
   if (!Array.isArray(diffFiles) || diffFiles.length === 0) return new Map();
+  if (baseRef && !isSafeGitRef(baseRef)) return new Map();
   const args = [
     'diff',
     '--no-textconv',
@@ -624,11 +642,11 @@ export function parseAndGroundLlmResponse(
     const attackClass = ATTACK_PACK_SET.has(rawAttack) ? rawAttack : undefined;
     const crossedBoundary =
       typeof raw.crossedBoundary === 'string' && raw.crossedBoundary.trim()
-        ? scrubString(raw.crossedBoundary.trim())
+        ? scrubPacketText(raw.crossedBoundary.trim())
         : undefined;
     const impactedPrincipal =
       typeof raw.impactedPrincipal === 'string' && raw.impactedPrincipal.trim()
-        ? scrubString(raw.impactedPrincipal.trim())
+        ? scrubPacketText(raw.impactedPrincipal.trim())
         : undefined;
     const trace = normalizeGroundedTrace(raw.trace, sentFiles);
     const conditions = normalizeConditions(raw.conditions);
@@ -649,9 +667,9 @@ export function parseAndGroundLlmResponse(
       ...(impactedPrincipal ? { impactedPrincipal } : {}),
       ...(trace.length > 0 ? { trace } : {}),
       ...(conditions.length > 0 ? { conditions } : {}),
-      message: scrubString(String(raw.message || 'Advisory finding from second-opinion review.')),
-      rationale: raw.rationale ? scrubString(String(raw.rationale)) : undefined,
-      suggestedFix: raw.suggestedFix ? scrubString(String(raw.suggestedFix)) : undefined,
+      message: scrubPacketText(String(raw.message || 'Advisory finding from second-opinion review.')),
+      rationale: raw.rationale ? scrubPacketText(String(raw.rationale)) : undefined,
+      suggestedFix: raw.suggestedFix ? scrubPacketText(String(raw.suggestedFix)) : undefined,
       blastScore: Number(fileMeta.blastScore || 0),
       llmMeta: {
         preset: String(preset || DEFAULT_HUNTER_PRESET),
@@ -682,10 +700,6 @@ function mergeLineRanges(intervals) {
   return merged;
 }
 
-/**
- * Builds the scrubbed Stage 2 Verifier packet containing ONLY candidate claims/traces
- * (never Hunter rationale) and bounded +/-sliceRadius source slices.
- */
 function extractTransmittedLineRanges(bodyText) {
   const nums = [];
   for (const line of String(bodyText || '').split(/\r?\n/)) {
@@ -709,6 +723,10 @@ function extractTransmittedLineRanges(bodyText) {
   return ranges;
 }
 
+/**
+ * Builds the scrubbed Stage 2 Verifier packet containing ONLY candidate claims/traces
+ * (never Hunter rationale) and bounded +/-sliceRadius source slices.
+ */
 export function buildVerifierPacket({
   repoRoot,
   candidates = [],
@@ -724,7 +742,6 @@ export function buildVerifierPacket({
   const realRepoRoot = resolveRealRepoRoot(repoRoot);
   const radius = Math.max(5, Number(sliceRadius) || DEFAULT_SLICE_RADIUS);
 
-  // Strip Hunter rationale/reasoning transcript strictly and fit whole JSON claim objects within maxBytes
   const rawClaims = (candidates || []).map((c) => ({
     candidateId: c.candidateId,
     ruleId: c.ruleId,
@@ -847,7 +864,7 @@ export function parseVerifierResponse(rawStdout, slicedFiles) {
   const verdictsById = new Map();
   for (const raw of parsed.verdicts) {
     if (!raw || typeof raw !== 'object') continue;
-    const candidateId = typeof raw.candidateId === 'string' ? scrubString(raw.candidateId.trim()) : '';
+    const candidateId = typeof raw.candidateId === 'string' ? scrubPacketText(raw.candidateId.trim()) : '';
     if (!candidateId) continue;
 
     const rawVerdict = typeof raw.verdict === 'string' ? raw.verdict.trim().toLowerCase() : '';
@@ -858,22 +875,22 @@ export function parseVerifierResponse(rawStdout, slicedFiles) {
     const conditions = normalizeConditions(raw.conditions);
     const remediation =
       typeof raw.remediation === 'string' && raw.remediation.trim()
-        ? scrubString(raw.remediation.trim())
+        ? scrubPacketText(raw.remediation.trim())
         : undefined;
     const reason =
       typeof raw.reason === 'string' && raw.reason.trim()
-        ? scrubString(raw.reason.trim())
+        ? scrubPacketText(raw.reason.trim())
         : undefined;
 
     let validationBlocker;
     if (raw.validationBlocker && typeof raw.validationBlocker === 'object') {
       const missingFact =
         typeof raw.validationBlocker.missingFact === 'string' && raw.validationBlocker.missingFact.trim()
-          ? scrubString(raw.validationBlocker.missingFact.trim())
+          ? scrubPacketText(raw.validationBlocker.missingFact.trim())
           : 'unverified_preconditions';
       const verificationPlan =
         typeof raw.validationBlocker.verificationPlan === 'string' && raw.validationBlocker.verificationPlan.trim()
-          ? scrubString(raw.validationBlocker.verificationPlan.trim())
+          ? scrubPacketText(raw.validationBlocker.verificationPlan.trim())
           : 'Verify the candidate preconditions and entrypoint-to-sink path locally.';
       validationBlocker = { missingFact, verificationPlan };
     }
@@ -918,16 +935,31 @@ function defaultCommandRunner(cmd, args, { timeoutMs = DEFAULT_TIMEOUT_MS, cwd =
       env: buildScrubbedEnv({}, LLM_PROVIDER_ENV_KEYS),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const MAX_STREAM_BYTES = 10 * 1024 * 1024;
     const outChunks = [];
     const errChunks = [];
+    let outBytes = 0;
+    let errBytes = 0;
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGKILL');
     }, timeoutMs);
 
-    child.stdout.on('data', (d) => outChunks.push(d));
-    child.stderr.on('data', (d) => errChunks.push(d));
+    child.stdout.on('data', (d) => {
+      if (outBytes + d.length <= MAX_STREAM_BYTES) {
+        outChunks.push(d);
+        outBytes += d.length;
+      } else {
+        child.kill('SIGKILL');
+      }
+    });
+    child.stderr.on('data', (d) => {
+      if (errBytes + d.length <= MAX_STREAM_BYTES) {
+        errChunks.push(d);
+        errBytes += d.length;
+      }
+    });
     child.on('error', (err) => {
       clearTimeout(timer);
       resolve({ status: -1, stdout: '', stderr: err.message, timedOut });
@@ -953,7 +985,6 @@ export async function invokeIsolatedSecondOpinion({
   timeoutMs,
   commandRunner,
 }) {
-  // Fail-closed pre-send leak guard BEFORE creating any temporary directory or file
   assertSecretSafePayload(fullPrompt, leakLabel);
 
   const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaira-llm-iso-'));
@@ -1238,7 +1269,16 @@ export async function runSecondOpinionAdapter({
     contextPacketHash: packet.hash,
   });
 
-  const effectiveCacheDir = cacheDir || path.join(repoRoot, '.kaira-audit', 'cache', 'llm');
+  const effectiveCacheDir =
+    cacheDir ||
+    path.join(
+      process.env.XDG_CACHE_HOME ||
+        process.env.LOCALAPPDATA ||
+        (os.homedir() ? path.join(os.homedir(), '.cache') : os.tmpdir()),
+      'kaira-audit-cache',
+      'llm',
+      crypto.createHash('sha256').update(path.resolve(repoRoot || '.')).digest('hex').slice(0, 16)
+    );
 
   if (dryRun) {
     const dryCached = !noCache ? readLlmCache(effectiveCacheDir, hunterCacheKey, { ttlDays: cacheTtlDays }) : null;
@@ -1431,7 +1471,6 @@ export async function runSecondOpinionAdapter({
     };
   }
 
-  // Stage 2: Priority-sorted Independent Verifier batches
   const sortedCandidates = sortCandidatesForVerification(hunterFindings);
   const maxVerifierBatches = Math.max(0, effectiveMaxCalls - callsUsed);
   const maxVerifiableCount = maxVerifierBatches * effectiveBatchSize;

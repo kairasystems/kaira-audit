@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { join, resolve } from 'node:path';
-import { writeFileAtomic } from './fs/atomic.mjs';
+import { assertNoSymlinkEscape, writeFileAtomic } from './fs/atomic.mjs';
 import { escapeDiagnosticText } from './json-safety.mjs';
 
 const VALID_PLATFORMS = new Set(['forgejo', 'github', 'both']);
@@ -46,6 +46,9 @@ export function renderWorkflowYaml({ platform = 'forgejo', profile = 'fast' } = 
     '    branches: [main]',
     '  pull_request:',
     '',
+    'permissions:',
+    '  contents: read',
+    '',
     'jobs:',
     '  kaira-audit:',
     '    runs-on: ubuntu-latest',
@@ -64,7 +67,7 @@ export function renderWorkflowYaml({ platform = 'forgejo', profile = 'fast' } = 
     '        run: kaira-audit doctor',
     '',
     '      - name: Run Kaira Audit scan',
-    `        run: kaira-audit scan . --profile ${profile} --format sarif,markdown,junit`,
+    `        run: kaira-audit scan . --profile ${profile} --format sarif,markdown,junit --fail-on error`,
     '',
     '      - name: Upload redacted Audit Bundle',
     '        if: always()',
@@ -118,6 +121,11 @@ export async function runCiInit({
 
   const written = [];
   for (const target of targets) {
+    try {
+      await assertNoSymlinkEscape(root, target.absPath);
+    } catch (err) {
+      throw new CiInitError(`Unsafe CI workflow target path ${target.relPath}: ${err.message}`);
+    }
     const yaml = renderWorkflowYaml({ platform: target.platform, profile });
     await writeFileAtomic(target.absPath, yaml);
     written.push(target.absPath);

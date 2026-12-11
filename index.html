@@ -4801,6 +4801,9 @@ function makeMermaidSafeId(value){
 
 function escapeMermaidLabel(value){
     return String(value||'')
+        .replace(/&/g,'&amp;')
+        .replace(/</g,'&lt;')
+        .replace(/>/g,'&gt;')
         .replace(/"/g,"'")
         .replace(/\|/g,'/')
         .replace(/\n/g,' ')
@@ -16444,9 +16447,9 @@ function App(){
             .nodeColor(getC)
             .nodeLabel(function(node){
                 return '<div style="font-family:JetBrains Mono,monospace;font-size:10px;padding:6px;background:rgba(15,15,18,0.95);border:1px solid var(--border);border-radius:6px;color:#fff;">'+
-                    '<strong style="color:var(--acc);">'+node.name+'</strong><br/>'+
-                    node.folder+'<br/>'+
-                    node.fnCount+' functions • '+node.layer+' layer • '+node.churn+' commits'+
+                    '<strong style="color:var(--acc);">'+escapeHtml(node.name)+'</strong><br/>'+
+                    escapeHtml(node.folder)+'<br/>'+
+                    escapeHtml(node.fnCount)+' functions • '+escapeHtml(node.layer)+' layer • '+escapeHtml(node.churn)+' commits'+
                     '</div>';
             })
             .linkColor(function(link){

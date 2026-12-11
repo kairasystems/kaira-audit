@@ -1,4 +1,4 @@
-import { assertSecretSafePayload, isPiiFinding, isSecretFinding, scrubDeep } from './redaction.mjs';
+import { assertSecretSafePayload, isPiiFinding, isSecretFinding, scrubDeep, scrubString } from './redaction.mjs';
 import { PRIORITY_MODEL, PRIORITY_TRANSPARENCY_LABEL } from './scoring.mjs';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
@@ -104,16 +104,20 @@ function buildResult(finding) {
         exposureCues: scoring.exposureCues,
         ...(finding.confidence !== undefined ? { confidence: finding.confidence } : {}),
         ...(finding.grounding !== undefined ? { grounding: finding.grounding } : {}),
-        ...(finding.rationale !== undefined ? { rationale: finding.rationale } : {}),
-        ...(finding.suggestedFix !== undefined ? { suggestedFix: finding.suggestedFix } : {}),
+        ...(!evidenceOnly && finding.rationale !== undefined ? { rationale: finding.rationale } : {}),
+        ...(!evidenceOnly && finding.suggestedFix !== undefined ? { suggestedFix: finding.suggestedFix } : {}),
         ...(finding.verdict !== undefined ? { verdict: finding.verdict } : {}),
-        ...(Array.isArray(finding.trace) && finding.trace.length > 0 ? { trace: finding.trace } : {}),
-        ...(Array.isArray(finding.conditions) && finding.conditions.length > 0 ? { conditions: finding.conditions } : {}),
-        ...(finding.validationBlocker !== undefined ? { validationBlocker: finding.validationBlocker } : {}),
-        ...(finding.remediation !== undefined ? { remediation: finding.remediation } : {}),
-        ...(finding.crossedBoundary !== undefined ? { crossedBoundary: finding.crossedBoundary } : {}),
-        ...(finding.impactedPrincipal !== undefined ? { impactedPrincipal: finding.impactedPrincipal } : {}),
-        ...(finding.llmMeta !== undefined ? { llmMeta: finding.llmMeta } : {}),
+        ...(!evidenceOnly && Array.isArray(finding.trace) && finding.trace.length > 0 ? { trace: finding.trace } : {}),
+        ...(!evidenceOnly && Array.isArray(finding.conditions) && finding.conditions.length > 0
+          ? { conditions: finding.conditions }
+          : {}),
+        ...(!evidenceOnly && finding.validationBlocker !== undefined ? { validationBlocker: finding.validationBlocker } : {}),
+        ...(!evidenceOnly && finding.remediation !== undefined ? { remediation: finding.remediation } : {}),
+        ...(!evidenceOnly && finding.crossedBoundary !== undefined ? { crossedBoundary: finding.crossedBoundary } : {}),
+        ...(!evidenceOnly && finding.impactedPrincipal !== undefined
+          ? { impactedPrincipal: finding.impactedPrincipal }
+          : {}),
+        ...(!evidenceOnly && finding.llmMeta !== undefined ? { llmMeta: finding.llmMeta } : {}),
         ...(finding.expiredWaiver ? { expiredWaiver: finding.expiredWaiver } : {}),
       },
     },
@@ -136,10 +140,11 @@ export function buildSarifLog({ runs = [], toolVersion = '1.0.1' } = {}) {
   const sarifRuns = runs.map((runSpec) => {
     const ruleMap = new Map();
     for (const f of runSpec.findings || []) {
-      if (f.ruleId && !ruleMap.has(f.ruleId)) {
-        ruleMap.set(f.ruleId, {
-          id: f.ruleId,
-          name: f.ruleName || f.ruleId,
+      const safeRuleId = scrubString(String(f.ruleId || ''));
+      if (safeRuleId && !ruleMap.has(safeRuleId)) {
+        ruleMap.set(safeRuleId, {
+          id: safeRuleId,
+          name: scrubString(String(f.ruleName || safeRuleId)),
         });
       }
     }

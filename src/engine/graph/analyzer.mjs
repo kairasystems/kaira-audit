@@ -6,7 +6,7 @@ import { buildBlastIndex, calcBlast, calcHealth, findStronglyConnectedComponents
 import { isCode, isIncluded, isOversized, isTestFile, parseFile } from './parsers.mjs';
 import { detectPatterns, detectSecurity } from './security-rules.mjs';
 
-const LAYER_ORDER = {
+const LAYER_ORDER = Object.assign(Object.create(null), {
   presentation: 0,
   ui: 0,
   component: 0,
@@ -29,7 +29,7 @@ const LAYER_ORDER = {
   modules: 5,
   forms: 0,
   classes: 3,
-};
+});
 
 export function detectLayer(filePath) {
   const normalized = String(filePath || '').replace(/\\/g, '/').replace(/^\/+/, '');

@@ -286,6 +286,8 @@ export function preflightJsonText(text, options = {}) {
   }
 }
 
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * Decodes UTF-8 fatally, enforces preflight structural bounds, and parses JSON with escaped error diagnostics.
  */
@@ -294,7 +296,7 @@ export function parseJsonSafe(input, options = {}) {
   const text = decodeUtf8Fatal(input, limits);
   preflightJsonText(text, limits);
   try {
-    return JSON.parse(text);
+    return JSON.parse(text, (key, value) => (PROTO_KEYS.has(key) ? undefined : value));
   } catch (err) {
     const posMatch = /\bposition\s+(\d+)\b/i.exec(String(err?.message || ''));
     const posSuffix = posMatch ? ` at position ${posMatch[1]}` : '';

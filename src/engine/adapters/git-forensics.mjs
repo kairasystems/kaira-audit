@@ -40,17 +40,29 @@ async function writeOidsSafely(proc, oids) {
   }
 }
 
+const MAX_GIT_STDOUT_BYTES = 50 * 1024 * 1024;
+
 async function collectGitStdout(args, cwd, timeoutMs = 15000) {
   const proc = spawnHardenedGit(args, { cwd, timeoutMs });
   const chunks = [];
-  proc.stdout.on('data', (c) => chunks.push(c));
+  let totalBytes = 0;
+  let overflowed = false;
+  proc.stdout.on('data', (c) => {
+    if (totalBytes + c.length <= MAX_GIT_STDOUT_BYTES) {
+      chunks.push(c);
+      totalBytes += c.length;
+    } else if (!overflowed) {
+      overflowed = true;
+      proc.kill();
+    }
+  });
   if (proc.stderr) proc.stderr.resume();
   proc.stdin.on('error', (err) => {
     void err;
   });
   proc.stdin.end();
   const { exitCode, timedOut } = await proc.waitForExit();
-  return { exitCode, timedOut, buffer: Buffer.concat(chunks) };
+  return { exitCode: overflowed ? 1 : exitCode, timedOut, buffer: Buffer.concat(chunks) };
 }
 
 export async function readHeadTree(cwd) {
@@ -118,7 +130,7 @@ async function stageBHistoryWalk(cwd, bounds, startMs) {
 
     if (trimmed === 'COMMIT') {
       const sha = tokens[i + 1] || '';
-      i += 2; // skip sha + timestamp
+      i += 2;
       commitCount += 1;
       if (bounds.maxCommits > 0 && commitCount > bounds.maxCommits) {
         truncatedCommits = true;
@@ -300,10 +312,8 @@ export const gitForensicsAdapter = {
       notifications.push({ level: 'warning', message: 'Shallow Git repository detected; history forensics is partial' });
     }
 
-    // Stage A: HEAD index
     const { headBlobs, headFilePaths } = await readHeadTree(cwd);
 
-    // Stage B: Bounded history walk
     const { uniqueBlobs, truncatedCommits, truncatedBlobs, timedOutSoft, gitLogFailed } = await stageBHistoryWalk(cwd, bounds, startMs);
     let failed = Boolean(gitLogFailed);
     if (gitLogFailed) {
@@ -323,7 +333,6 @@ export const gitForensicsAdapter = {
       });
     }
 
-    // Union of HEAD + history OIDs
     const allBlobMeta = new Map();
     for (const [oid, info] of headBlobs.entries()) {
       allBlobMeta.set(oid, { oid, path: info.path, inHead: true, earliestCommitSha: null, earliestOrder: 0, occurrences: 1 });
@@ -346,7 +355,6 @@ export const gitForensicsAdapter = {
       }
     }
 
-    // Stage C: Exact blob sizes & bloat detection
     const allOids = Array.from(allBlobMeta.keys());
     const remC = remainingBudgetMs(startMs, bounds.softTimeoutMs);
     const stageCRes = remC > 0 ? await stageCBatchCheck(cwd, allOids, Math.max(1000, remC)) : { sizes: new Map(), failed: false, timedOut: true };
@@ -392,7 +400,6 @@ export const gitForensicsAdapter = {
       }
     }
 
-    // Packfile & deleted-blob ratio checks
     const storeBytes = await readCountObjectsBytes(cwd);
     if (storeBytes >= bounds.packWarnBytes) {
       findings.push({
@@ -425,7 +432,6 @@ export const gitForensicsAdapter = {
       });
     }
 
-    // Stage D: Backpressured streaming cat-file --batch with RAM-only ephemeral HMAC
     const hmacKey = randomBytes(32);
     const headSecretHmacs = new Set();
     const headFallbackFindings = new Map();

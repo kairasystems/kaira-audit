@@ -14,7 +14,9 @@ export const DEFAULT_BASELINE_FILE = '.kaira-audit.baseline.json';
 export const DEFAULT_WAIVERS_FILE = '.kaira-audit.waivers.json';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const LEVEL_RANK = { error: 3, warning: 2, note: 1, none: 99 };
+const LEVEL_RANK = Object.assign(Object.create(null), { error: 3, warning: 2, note: 1, none: 99 });
+const MAX_WAIVERS = 1000;
+const MAX_WAIVER_URI_LEN = 512;
 
 export class BaselineConfigError extends Error {
   constructor(message) {
@@ -115,6 +117,9 @@ export async function loadWaivers(repoRoot, options = {}) {
   if (!parsed || !Array.isArray(parsed.waivers)) {
     throw new BaselineConfigError(`Invalid waivers schema in ${filePath}: expected { waivers: [] }`);
   }
+  if (parsed.waivers.length > MAX_WAIVERS) {
+    throw new BaselineConfigError(`Too many waivers in ${filePath} (max ${MAX_WAIVERS})`);
+  }
 
   for (let i = 0; i < parsed.waivers.length; i++) {
     const w = parsed.waivers[i];
@@ -130,6 +135,18 @@ export async function loadWaivers(repoRoot, options = {}) {
     if (!isValidIsoDate(w.expires)) {
       throw new BaselineConfigError(`Waiver at index ${i} missing valid ISO YYYY-MM-DD expires date`);
     }
+    if (w.fingerprint !== undefined && (typeof w.fingerprint !== 'string' || !w.fingerprint.trim())) {
+      throw new BaselineConfigError(`Waiver at index ${i} has invalid fingerprint`);
+    }
+    if (w.ruleId !== undefined && (typeof w.ruleId !== 'string' || !w.ruleId.trim())) {
+      throw new BaselineConfigError(`Waiver at index ${i} has invalid ruleId`);
+    }
+    if (w.uri !== undefined) {
+      if (typeof w.uri !== 'string' || !w.uri.trim() || w.uri.length > MAX_WAIVER_URI_LEN) {
+        throw new BaselineConfigError(`Waiver at index ${i} has invalid uri`);
+      }
+      w._compiledUri = compileExcludePatterns(w.uri);
+    }
     if (!w.fingerprint && !w.ruleId) {
       throw new BaselineConfigError(`Waiver at index ${i} must specify fingerprint or ruleId`);
     }
@@ -141,14 +158,14 @@ export async function loadWaivers(repoRoot, options = {}) {
 function waiverMatchesFinding(waiver, finding) {
   const secret = isSecretFinding(finding);
   if (secret) {
-    return typeof waiver.fingerprint === 'string' && waiver.fingerprint === finding.fingerprint;
+    return typeof waiver.fingerprint === 'string' && waiver.fingerprint.length > 0 && waiver.fingerprint === finding.fingerprint;
   }
-  if (typeof waiver.fingerprint === 'string' && waiver.fingerprint === finding.fingerprint) {
+  if (typeof waiver.fingerprint === 'string' && waiver.fingerprint.length > 0 && waiver.fingerprint === finding.fingerprint) {
     return true;
   }
-  if (typeof waiver.ruleId === 'string' && waiver.ruleId === finding.ruleId) {
-    if (!waiver.uri) return true;
-    const compiled = compileExcludePatterns(waiver.uri);
+  if (typeof waiver.ruleId === 'string' && waiver.ruleId.length > 0 && waiver.ruleId === finding.ruleId) {
+    if (waiver.uri === undefined) return true;
+    const compiled = waiver._compiledUri || compileExcludePatterns(waiver.uri);
     const uri = String(finding.path || '').replace(/\\/g, '/');
     return matchesExcludePattern(compiled, uri, uri.split('/').pop());
   }
@@ -278,7 +295,6 @@ export function buildBaselineDocument(findings, options = {}) {
   for (const f of findings || []) {
     if (!f || !f.fingerprint) continue;
     if (f.advisory === true) continue;
-    // Live in_head secrets cannot be silently baselined unless actively waived
     if (isSecretFinding(f) && f.in_head !== false && !f.suppressed) continue;
     if (seen.has(f.fingerprint)) continue;
     seen.add(f.fingerprint);

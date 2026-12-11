@@ -19,10 +19,15 @@ async function runGit(args, cwd) {
   return res ? res.stdout : null;
 }
 
+function isSafeGitRef(ref) {
+  return typeof ref === 'string' && ref.length > 0 && !ref.startsWith('-') && !/[\0\s]/.test(ref);
+}
+
 function loadConstraintsIgnore(repoRoot) {
   const filePath = join(repoRoot, '.constraintsignore');
-  if (!fs.existsSync(filePath)) return [];
   try {
+    const lst = fs.lstatSync(filePath);
+    if (lst.isSymbolicLink() || !lst.isFile() || lst.size > 256 * 1024) return [];
     const lines = fs
       .readFileSync(filePath, 'utf8')
       .split(/\r?\n/)
@@ -55,7 +60,16 @@ export const floorGuardAdapter = {
 
     let diffTarget = 'HEAD';
     if (context.baseRef) {
-      const mergeBase = (await runGit(['merge-base', context.baseRef, 'HEAD'], top))?.trim();
+      if (!isSafeGitRef(context.baseRef)) {
+        return {
+          findings: [],
+          failed: true,
+          notifications: [
+            { level: 'warning', message: 'floor-guard skipped: invalid --base ref' },
+          ],
+        };
+      }
+      const mergeBase = (await runGit(['merge-base', '--end-of-options', context.baseRef, 'HEAD'], top))?.trim();
       if (!mergeBase) {
         return {
           findings: [],

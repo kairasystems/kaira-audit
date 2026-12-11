@@ -5,12 +5,12 @@ export const PRIORITY_MODEL = 'structural-blast-v1';
 export const PRIORITY_TRANSPARENCY_LABEL =
   'Structural Blast-Radius Priority (graph fan-in & surface cues — not runtime taint/exploitability)';
 
-const BASE_BAND = {
+const BASE_BAND = Object.assign(Object.create(null), {
   error: 60,
   warning: 35,
   note: 15,
   none: 15,
-};
+});
 
 const ENTRYPOINT_PATH_RE = /(?:^|\/)(?:routes?|controllers?|api|endpoints?|handlers?|cli|bin)\//i;
 const SENSITIVE_DOMAIN_RE =

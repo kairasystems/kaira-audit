@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathIsInsideRoot } from './fs/atomic.mjs';
 import { scrubPiiString } from './adapters/hygiene-compliance.mjs';
 import {
   ATTACK_PACKS,
@@ -25,10 +26,12 @@ function normalizePosixPath(p) {
   return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
 }
 
+const PROTO_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function isSafeRepoPath(p) {
   if (!p || p.includes('\0') || p.includes('\\') || /^[A-Za-z]:/.test(p)) return false;
   const parts = p.split('/');
-  if (parts.some((seg) => !seg || seg === '.' || seg === '..')) return false;
+  if (parts.some((seg) => !seg || seg === '.' || seg === '..' || PROTO_SEGMENTS.has(seg))) return false;
   return !isWindowsReservedDeviceName(p);
 }
 
@@ -52,7 +55,6 @@ export async function computeStartingPathHashes(repoRoot, paths = []) {
     void err;
     return {};
   }
-  const realRootPrefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
   const uniqueSorted = Array.from(
     new Set((paths || []).map(normalizePosixPath).filter(isSafeRepoPath))
   ).sort((a, b) => a.localeCompare(b));
@@ -60,13 +62,18 @@ export async function computeStartingPathHashes(repoRoot, paths = []) {
   const out = {};
   for (const relPath of uniqueSorted) {
     const absPath = resolve(root, relPath);
-    if (!absPath.startsWith(root)) continue;
+    if (!pathIsInsideRoot(root, absPath)) continue;
     try {
       const realFile = await fs.realpath(absPath);
-      if (realFile !== realRoot && !realFile.startsWith(realRootPrefix)) continue;
+      if (!pathIsInsideRoot(realRoot, realFile)) continue;
       const st = await fs.stat(realFile);
       if (!st.isFile()) continue;
-      out[relPath] = await hashFileSha256(realFile);
+      Object.defineProperty(out, relPath, {
+        value: await hashFileSha256(realFile),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     } catch (err) {
       void err;
     }
@@ -165,6 +172,9 @@ function itemMatchesPackForLlm(item, pack, startingPathSet) {
 }
 
 function hashesMatchPrior(startingPaths, startingPathHashes, priorUnit) {
+  if (!Array.isArray(startingPaths) || startingPaths.length === 0) {
+    return false;
+  }
   if (!priorUnit || !Array.isArray(priorUnit.startingPaths) || !priorUnit.startingPathHashes) {
     return false;
   }

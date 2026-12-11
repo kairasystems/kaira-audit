@@ -24,33 +24,46 @@ export function findStronglyConnectedComponents(files, connections) {
   const stack = [];
   const sccs = [];
 
-  function strongConnect(v) {
-    indices.set(v, index);
-    lowlink.set(v, index);
-    index += 1;
-    stack.push(v);
-    onStack.add(v);
+  function strongConnect(startNode) {
+    const callStack = [];
+    const enterNode = (node, parent) => {
+      indices.set(node, index);
+      lowlink.set(node, index);
+      index += 1;
+      stack.push(node);
+      onStack.add(node);
+      callStack.push({ v: node, neighbors: Array.from(adj.get(node) || []), idx: 0, parent });
+    };
 
-    for (const w of adj.get(v) || []) {
-      if (!indices.has(w)) {
-        strongConnect(w);
-        lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)));
-      } else if (onStack.has(w)) {
-        lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)));
-      }
-    }
-
-    if (lowlink.get(v) === indices.get(v)) {
-      const component = [];
-      let w;
-      do {
-        w = stack.pop();
-        onStack.delete(w);
-        component.push(w);
-      } while (w !== v);
-      if (component.length >= 2) {
-        component.sort((a, b) => a.localeCompare(b));
-        sccs.push(component);
+    enterNode(startNode, undefined);
+    while (callStack.length > 0) {
+      const frame = callStack[callStack.length - 1];
+      if (frame.idx < frame.neighbors.length) {
+        const w = frame.neighbors[frame.idx];
+        frame.idx += 1;
+        if (!indices.has(w)) {
+          enterNode(w, frame.v);
+        } else if (onStack.has(w)) {
+          lowlink.set(frame.v, Math.min(lowlink.get(frame.v), indices.get(w)));
+        }
+      } else {
+        callStack.pop();
+        if (lowlink.get(frame.v) === indices.get(frame.v)) {
+          const component = [];
+          let w;
+          do {
+            w = stack.pop();
+            onStack.delete(w);
+            component.push(w);
+          } while (w !== frame.v);
+          if (component.length >= 2) {
+            component.sort((a, b) => a.localeCompare(b));
+            sccs.push(component);
+          }
+        }
+        if (frame.parent !== undefined) {
+          lowlink.set(frame.parent, Math.min(lowlink.get(frame.parent), lowlink.get(frame.v)));
+        }
       }
     }
   }

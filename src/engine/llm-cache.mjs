@@ -45,6 +45,24 @@ function resolveCachePath(cacheDir, cacheKey) {
   return path.join(cacheDir, `${cacheKey}.json`);
 }
 
+function hasSymlinkInChain(targetPath) {
+  const abs = path.resolve(targetPath);
+  const parsedRoot = path.parse(abs).root;
+  const segments = abs.slice(parsedRoot.length).split(path.sep).filter(Boolean);
+  let cur = parsedRoot;
+  for (const seg of segments) {
+    cur = path.join(cur, seg);
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) return true;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') break;
+      return true;
+    }
+  }
+  return false;
+}
+
 export function readLlmCache(
   cacheDir,
   cacheKey,
@@ -52,7 +70,7 @@ export function readLlmCache(
 ) {
   if (!cacheDir || !SAFE_KEY_RE.test(String(cacheKey || ''))) return null;
   const targetPath = path.join(cacheDir, `${cacheKey}.json`);
-  if (!fs.existsSync(targetPath)) return null;
+  if (hasSymlinkInChain(targetPath) || !fs.existsSync(targetPath)) return null;
 
   let parsed;
   try {
@@ -63,6 +81,7 @@ export function readLlmCache(
   }
 
   if (!parsed || parsed.schemaVersion !== LLM_CACHE_SCHEMA_VERSION) return null;
+  if (parsed.cacheKey !== cacheKey) return null;
   if (typeof parsed.createdAtMs !== 'number' || !Number.isFinite(parsed.createdAtMs)) return null;
 
   const effectiveTtlDays = Number.isFinite(ttlDays) && ttlDays > 0 ? ttlDays : DEFAULT_CACHE_TTL_DAYS;
@@ -74,6 +93,9 @@ export function readLlmCache(
 
 export function writeLlmCache(cacheDir, cacheKey, payload, { nowMs = Date.now() } = {}) {
   const targetPath = resolveCachePath(cacheDir, cacheKey);
+  if (hasSymlinkInChain(targetPath)) {
+    throw new Error('Refusing to write LLM cache through a symlink');
+  }
   const envelope = {
     schemaVersion: LLM_CACHE_SCHEMA_VERSION,
     cacheKey,

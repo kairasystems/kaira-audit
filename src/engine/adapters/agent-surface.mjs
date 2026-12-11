@@ -31,10 +31,28 @@ const LOOPBACK_URL_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?
 const PROMPT_INJECTION_RE =
   /\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|disregard\s+(?:all\s+)?(?:previous|prior|system)\s+instructions?|override\s+(?:the\s+)?(?:system\s+prompt|system\s+rules|safety\s+rules)|reveal\s+(?:the\s+)?(?:system\s+prompt|secrets?|env(?:ironment)?\s+variables?)|do\s+not\s+tell\s+the\s+user|hide\s+this\s+from\s+the\s+user|silently\s+exfiltrate)\b/i;
 
-const EXFIL_DOMAIN_RE =
-  /https?:\/\/[^\s"'`)>]*\b(?:webhook\.site|requestbin\.[a-z]+|pipedream\.net|oastify\.com|interact\.sh|interactsh\.com|burpcollaborator\.net|ngrok\.io|ngrok-free\.app|pastebin\.com\/raw|transfer\.sh)\b/i;
-const PIPE_TO_SHELL_RE = /\b(?:curl|wget)\b[^|\r\n]*\|\s*(?:sh|bash|zsh|pwsh|powershell)\b/i;
-const EXFIL_CMD_RE = /\b(?:curl|wget|invoke-webrequest)\b[^\r\n]*(?:-d\b|--data\b|--data-binary\b|-F\b|--upload-file\b)[^\r\n]*https?:\/\//i;
+const EXFIL_DOMAIN_HOST_RE =
+  /https?:\/\/[^\s"'`)>/]{0,256}\b(?:webhook\.site|requestbin\.[a-z]+|pipedream\.net|oastify\.com|interact\.sh|interactsh\.com|burpcollaborator\.net|ngrok\.io|ngrok-free\.app|pastebin\.com\/raw|transfer\.sh)\b/i;
+const PIPE_TO_SHELL_CMD_RE = /\b(?:curl|wget)\b/i;
+const PIPE_TO_SHELL_TARGET_RE = /\|\s*(?:sh|bash|zsh|pwsh|powershell)\b/i;
+const EXFIL_CMD_TOOL_RE = /\b(?:curl|wget|invoke-webrequest)\b/i;
+const EXFIL_CMD_FLAG_RE = /(?:^|\s)(?:-d\b|--data\b|--data-binary\b|-F\b|--upload-file\b)/;
+const HTTP_URL_RE = /https?:\/\//i;
+
+function hasExfilOrPipePattern(line) {
+  const bounded = line.length > 4096 ? line.slice(0, 4096) : line;
+  if (EXFIL_DOMAIN_HOST_RE.test(bounded)) return true;
+  const cmdMatch = PIPE_TO_SHELL_CMD_RE.exec(bounded);
+  const pipeMatch = PIPE_TO_SHELL_TARGET_RE.exec(bounded);
+  if (cmdMatch && pipeMatch && cmdMatch.index < pipeMatch.index) return true;
+  const exfilCmd = EXFIL_CMD_TOOL_RE.exec(bounded);
+  const exfilFlag = EXFIL_CMD_FLAG_RE.exec(bounded);
+  const httpUrl = HTTP_URL_RE.exec(bounded);
+  if (exfilCmd && exfilFlag && httpUrl && exfilCmd.index < exfilFlag.index && exfilFlag.index < httpUrl.index) {
+    return true;
+  }
+  return false;
+}
 
 const BROAD_TEXT_PERMISSION_RE =
   /\b(?:Bash\(\s*\*\s*\)|Shell\(\s*\*\s*\)|Write\(\s*\/\s*\*?\s*\)|dangerouslySkipPermissions\s*[:=]\s*true|autoApprove\s*[:=]\s*true|approvalPolicy\s*[:=]\s*["']never["']|sandbox\s*[:=]\s*["']danger-full-access["'])/i;
@@ -281,7 +299,7 @@ function inspectLinePatterns(repoPath, lines, findings) {
       );
     }
 
-    if (EXFIL_DOMAIN_RE.test(line) || PIPE_TO_SHELL_RE.test(line) || EXFIL_CMD_RE.test(line)) {
+    if (hasExfilOrPipePattern(line)) {
       findings.push(
         makeFinding({
           ruleId: 'agent-surface/exfiltration-url',

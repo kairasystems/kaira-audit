@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
+import { HARDENED_GIT_ENV } from '../process-utils.mjs';
 import { redactFinding } from '../redaction.mjs';
 import { parseAdapterJson, toRepoPosix } from './shared.mjs';
 
@@ -47,10 +48,46 @@ export const gitleaksAdapter = {
   defaultTimeoutMs: 60000,
   detectEligibility(repoRoot, _files = [], _adapterCfg = {}, context = {}) {
     if (context?.profile === 'forensics') {
-      const hasGit = fs.existsSync(join(repoRoot, '.git'));
-      return hasGit
-        ? { eligible: true, reason: 'git repository detected for gitleaks forensics' }
-        : { eligible: false, reason: 'not a git repository' };
+      const gitDir = join(repoRoot, '.git');
+      try {
+        const gitLst = fs.lstatSync(gitDir);
+        if (gitLst.isSymbolicLink() || !gitLst.isDirectory()) {
+          return {
+            eligible: false,
+            reason: 'skipped: .git is missing, a symlink, or a linked worktree gitfile',
+          };
+        }
+      } catch (err) {
+        void err;
+        return { eligible: false, reason: 'not a git repository' };
+      }
+      const gitConfigPath = join(gitDir, 'config');
+      try {
+        const lst = fs.lstatSync(gitConfigPath);
+        if (lst.isSymbolicLink() || !lst.isFile() || lst.size > 512 * 1024) {
+          return {
+            eligible: false,
+            reason: 'skipped: .git/config is symlinked, oversized, or not a regular file',
+          };
+        }
+        const cfgText = fs.readFileSync(gitConfigPath, 'utf8');
+        if (
+          /\b(?:textconv|clean|smudge|fsmonitor|external)\s*=/i.test(cfgText) ||
+          /^\s*\[\s*include(?:If)?\b/im.test(cfgText)
+        ) {
+          return {
+            eligible: false,
+            reason: 'skipped: .git/config contains potentially unsafe hook, filter, or include settings',
+          };
+        }
+      } catch (err) {
+        void err;
+        return {
+          eligible: false,
+          reason: 'skipped: .git/config is missing or unreadable',
+        };
+      }
+      return { eligible: true, reason: 'git repository detected for gitleaks forensics' };
     }
     return { eligible: true, reason: 'working-tree gitleaks scan' };
   },
@@ -71,6 +108,11 @@ export const gitleaksAdapter = {
           '--log-opts',
           `-n ${maxCommits}`,
         ],
+        env: {
+          ...HARDENED_GIT_ENV,
+          GIT_CONFIG_PARAMETERS:
+            "'core.fsmonitor=false' 'core.pager=cat' 'diff.external=' 'core.hooksPath=/dev/null'",
+        },
         okExitCodes: [0, 1],
       };
     }

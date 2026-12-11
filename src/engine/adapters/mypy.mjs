@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { CONFIG_JSON_LIMITS, JsonSafetyError, parseJsonSafe } from '../json-safety.mjs';
 import { toRepoPosix } from './shared.mjs';
 
@@ -17,7 +18,7 @@ export const mypyAdapter = {
   },
   buildCommand() {
     return {
-      args: ['--output', 'json', '--no-error-summary', '--hide-error-context', '.'],
+      args: ['--config-file', os.devNull, '--no-site-packages', '--output', 'json', '--no-error-summary', '--hide-error-context', '.'],
       okExitCodes: [0, 1],
     };
   },

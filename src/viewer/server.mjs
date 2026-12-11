@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path, { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pathIsInsideRoot } from '../engine/fs/atomic.mjs';
 import {
   ARTIFACT_JSON_LIMITS,
   CONFIG_JSON_LIMITS,
@@ -18,6 +19,15 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_UI_ROOT = join(__dirname, '..', '..');
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+const VIEWER_SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+};
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -63,6 +73,10 @@ export function isLoopbackHost(hostHeader) {
 export function isAllowedCliRequest(req) {
   const headers = req && req.headers ? req.headers : req || {};
   if (!isLoopbackHost(headers.host || headers.Host)) return false;
+  const fetchSite = headers['sec-fetch-site'] || headers['Sec-Fetch-Site'];
+  if (fetchSite != null && String(fetchSite).trim().toLowerCase() === 'cross-site') {
+    return false;
+  }
   const origin = headers.origin || headers.Origin;
   if (origin == null || origin === '') return true;
   try {
@@ -70,13 +84,6 @@ export function isAllowedCliRequest(req) {
   } catch {
     return false;
   }
-}
-
-function pathStaysInRoot(root, candidate) {
-  const rootPath = resolve(String(root || ''));
-  const full = resolve(String(candidate || ''));
-  const prefix = rootPath.endsWith(path.sep) ? rootPath : rootPath + path.sep;
-  return full === rootPath || full.startsWith(prefix);
 }
 
 async function resolveSafeVendorFile(vendorRoot, relPath) {
@@ -91,11 +98,11 @@ async function resolveSafeVendorFile(vendorRoot, relPath) {
     return null;
   }
   const lexical = resolve(vendorRoot, normalized);
-  if (!pathStaysInRoot(vendorRoot, lexical)) return null;
+  if (!pathIsInsideRoot(vendorRoot, lexical)) return null;
   try {
     const realRoot = await fs.realpath(vendorRoot);
     const realFile = await fs.realpath(lexical);
-    if (!pathStaysInRoot(realRoot, realFile)) return null;
+    if (!pathIsInsideRoot(realRoot, realFile)) return null;
     const stat = await fs.stat(realFile);
     if (!stat.isFile()) return null;
     return realFile;
@@ -104,8 +111,27 @@ async function resolveSafeVendorFile(vendorRoot, relPath) {
   }
 }
 
+async function assertBundleFileInRoot(realRoot, filePath, bundleRoot) {
+  let realFile;
+  try {
+    realFile = await fs.realpath(filePath);
+  } catch (err) {
+    throw new ViewerBundleError(`Could not load Audit Bundle from ${bundleRoot}: ${err.message}`);
+  }
+  if (!pathIsInsideRoot(realRoot, realFile)) {
+    throw new ViewerBundleError(`Bundle file resolves outside bundle directory in ${bundleRoot}`);
+  }
+  return realFile;
+}
+
 export async function loadBundleFromDir(bundleDir) {
   const root = resolve(bundleDir);
+  let realRoot;
+  try {
+    realRoot = await fs.realpath(root);
+  } catch (err) {
+    throw new ViewerBundleError(`Could not load Audit Bundle from ${root}: ${err.message}`);
+  }
   const manifestPath = join(root, 'manifest.json');
   const sarifPath = join(root, 'findings.sarif.json');
   const graphPath = join(root, 'graph.json');
@@ -114,10 +140,14 @@ export async function loadBundleFromDir(bundleDir) {
   let sarif;
   let graph;
   try {
-    manifest = await readJsonFileSafe(manifestPath, { ...CONFIG_JSON_LIMITS, label: 'manifest.json' });
-    sarif = await readJsonFileSafe(sarifPath, { ...ARTIFACT_JSON_LIMITS, label: 'findings.sarif.json' });
-    graph = await readJsonFileSafe(graphPath, { ...ARTIFACT_JSON_LIMITS, label: 'graph.json' });
+    const safeManifestPath = await assertBundleFileInRoot(realRoot, manifestPath, root);
+    const safeSarifPath = await assertBundleFileInRoot(realRoot, sarifPath, root);
+    const safeGraphPath = await assertBundleFileInRoot(realRoot, graphPath, root);
+    manifest = await readJsonFileSafe(safeManifestPath, { ...CONFIG_JSON_LIMITS, label: 'manifest.json' });
+    sarif = await readJsonFileSafe(safeSarifPath, { ...ARTIFACT_JSON_LIMITS, label: 'findings.sarif.json' });
+    graph = await readJsonFileSafe(safeGraphPath, { ...ARTIFACT_JSON_LIMITS, label: 'graph.json' });
   } catch (err) {
+    if (err instanceof ViewerBundleError) throw err;
     throw new ViewerBundleError(`Could not load Audit Bundle from ${root}: ${err.message}`);
   }
 
@@ -161,7 +191,8 @@ export async function loadBundleFromDir(bundleDir) {
   if (declaredLedger && ledgerExists) {
     let actualSha256 = null;
     try {
-      coverageLedger = await readJsonFileSafe(ledgerPath, {
+      const safeLedgerPath = await assertBundleFileInRoot(realRoot, ledgerPath, root);
+      coverageLedger = await readJsonFileSafe(safeLedgerPath, {
         ...CONFIG_JSON_LIMITS,
         label: 'coverage-ledger.json',
         onRawBuffer: (buf) => {
@@ -169,6 +200,7 @@ export async function loadBundleFromDir(bundleDir) {
         },
       });
     } catch (err) {
+      if (err instanceof ViewerBundleError) throw err;
       throw new ViewerBundleError(`Could not load coverage-ledger.json from ${root}: ${err.message}`);
     }
     assertValidCoverageLedger(coverageLedger, 'coverage-ledger.json');
@@ -199,13 +231,13 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
   const server = http.createServer(async (req, res) => {
     try {
       if (!isAllowedCliRequest(req)) {
-        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(403, { ...VIEWER_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Forbidden: loopback Host and Origin required.');
         return;
       }
 
       if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
+        res.writeHead(405, { ...VIEWER_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
         res.end('Method Not Allowed: viewer is strictly read-only.');
         return;
       }
@@ -215,7 +247,7 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
         url = new URL(req.url || '/', 'http://127.0.0.1');
       } catch (err) {
         void err;
-        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(400, { ...VIEWER_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Bad Request');
         return;
       }
@@ -224,9 +256,9 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
 
       if (pathname === '/__kaira/bundle') {
         res.writeHead(200, {
+          ...VIEWER_SECURITY_HEADERS,
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
         });
         res.end(req.method === 'HEAD' ? undefined : bundleJson);
         return;
@@ -234,9 +266,9 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
 
       if (pathname === '/' || pathname === '/index.html') {
         res.writeHead(200, {
+          ...VIEWER_SECURITY_HEADERS,
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
         });
         res.end(req.method === 'HEAD' ? undefined : indexHtml);
         return;
@@ -246,7 +278,7 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
         const rel = pathname.slice('/vendor/'.length);
         const safeFile = await resolveSafeVendorFile(vendorRoot, rel);
         if (!safeFile) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.writeHead(404, { ...VIEWER_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('Not Found');
           return;
         }
@@ -254,20 +286,20 @@ export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }
         const contentType = MIME_TYPES[ext] || 'application/octet-stream';
         const bytes = await fs.readFile(safeFile);
         res.writeHead(200, {
+          ...VIEWER_SECURITY_HEADERS,
           'Content-Type': contentType,
           'Cache-Control': 'public, max-age=3600',
-          'X-Content-Type-Options': 'nosniff',
         });
         res.end(req.method === 'HEAD' ? undefined : bytes);
         return;
       }
 
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, { ...VIEWER_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
     } catch (err) {
       void err;
       if (!res.headersSent) {
-        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(500, { ...VIEWER_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Internal Server Error');
       } else if (!res.writableEnded) {
         res.end();

@@ -484,6 +484,7 @@ export const hygieneComplianceAdapter = {
         files.push({ path: entry.path, content: '' });
         continue;
       }
+      if (entry.size > 2 * 1024 * 1024) continue;
       if (isOversized(entry.size) && !isRootManifest) continue;
       let buf;
       try {

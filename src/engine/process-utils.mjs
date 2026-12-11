@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -36,6 +36,10 @@ export const HARDENED_GIT_PREFIX = [
   '-c', 'core.fsmonitor=false',
   '-c', 'core.pager=cat',
   '-c', 'core.quotePath=false',
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'gc.auto=0',
+  '-c', 'diff.external=',
+  '-c', 'protocol.file.allow=never',
   '--no-pager',
   '--no-optional-locks',
 ];
@@ -88,9 +92,19 @@ export function spawnStreamingCommand(binary, args, options = {}) {
   };
 }
 
+export function resolveGitBinary(cwd) {
+  return findBinaryOnPath('git', { excludeDir: cwd || process.cwd() });
+}
+
 export function spawnHardenedGit(args, options = {}) {
-  return spawnStreamingCommand('git', [...HARDENED_GIT_PREFIX, ...args], {
+  const cwd = options.cwd || process.cwd();
+  const gitBin = resolveGitBinary(cwd);
+  if (!gitBin) {
+    throw new Error('git binary not found on PATH');
+  }
+  return spawnStreamingCommand(gitBin, [...HARDENED_GIT_PREFIX, ...args], {
     ...options,
+    cwd,
     env: { ...HARDENED_GIT_ENV, ...(options.env || {}) },
   });
 }
@@ -99,6 +113,11 @@ export function findBinaryOnPath(name, options = {}) {
   const platform = options.platform || process.platform;
   const pathEnv = options.pathEnv !== undefined ? options.pathEnv : process.env.PATH || '';
   if (!name || !pathEnv) return null;
+
+  const excludedRoot = options.excludeDir ? resolve(options.excludeDir) : null;
+  const excludedPrefix = excludedRoot
+    ? (excludedRoot.endsWith(sep) ? excludedRoot : excludedRoot + sep)
+    : null;
 
   const delimiter = platform === 'win32' ? ';' : ':';
   const dirs = pathEnv.split(delimiter).filter(Boolean);
@@ -112,8 +131,19 @@ export function findBinaryOnPath(name, options = {}) {
       : [''];
 
   for (const dir of dirs) {
+    if (!isAbsolute(dir)) continue;
+    const resolvedDir = resolve(dir);
+    if (
+      excludedRoot &&
+      (platform === 'win32'
+        ? resolvedDir.toLowerCase() === excludedRoot.toLowerCase() ||
+          resolvedDir.toLowerCase().startsWith(excludedPrefix.toLowerCase())
+        : resolvedDir === excludedRoot || resolvedDir.startsWith(excludedPrefix))
+    ) {
+      continue;
+    }
     for (const ext of extensions) {
-      const candidate = join(dir, ext && !name.toLowerCase().endsWith(ext) ? name + ext : name);
+      const candidate = join(resolvedDir, ext && !name.toLowerCase().endsWith(ext) ? name + ext : name);
       try {
         const stat = fs.statSync(candidate);
         if (!stat.isFile()) continue;
@@ -131,8 +161,10 @@ export function findBinaryOnPath(name, options = {}) {
 }
 
 export async function runHardenedGit(args, cwd, timeoutMs = 15000) {
+  const gitBin = resolveGitBinary(cwd);
+  if (!gitBin) return null;
   try {
-    const { stdout, stderr } = await execFileAsync('git', [...HARDENED_GIT_PREFIX, ...args], {
+    const { stdout, stderr } = await execFileAsync(gitBin, [...HARDENED_GIT_PREFIX, ...args], {
       cwd,
       env: buildScrubbedEnv(HARDENED_GIT_ENV),
       encoding: 'utf8',

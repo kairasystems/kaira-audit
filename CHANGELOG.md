@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-11
+
+### Security
+- **Adapter & process execution hardening:** Blocked untrusted `clippy` build scripts (`build.rs`, `build =`, `proc-macro = true`, `[workspace]`, `.cargo/config*`) + added `--offline`, isolated `mypy` with `--config-file <devNull> --no-site-packages`, hardened `gitleaks` forensics with fail-closed `.git/config`/`[include]`/worktree checks and `GIT_CONFIG_PARAMETERS`, and prevented Windows CWD/relative-`PATH` hijacking in `process-utils.mjs`.
+- **Symlink & cache isolation:** Added `assertNoSymlinkEscape`, unified `pathIsInsideRoot`, and atomic `O_EXCL` (`wx`) writes across bundles, `ci init`, viewer bundle loading, and LLM cache (`hasSymlinkInChain` + host-local default cache outside `repoRoot`).
+- **Viewer & reporter hardening:** Escaped 3D Force Graph tooltip fields and Mermaid HTML labels in `index.html`; added `Content-Security-Policy`, `X-Frame-Options: DENY`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, and `Sec-Fetch-Site: cross-site` rejection in `src/viewer/server.mjs`; hardened Markdown code-span fencing and header/link escaping.
+- **Redaction, prototype isolation & DoS bounds:** Redacted full/truncated PEM private keys, `ENCRYPTED PRIVATE KEY`, Bearer tokens, and URL credentials; checked object keys in `assertSecretSafePayload` and stripped/gated `rationale`/`suggestedFix` on `evidenceOnly` findings; stripped `__proto__`/`constructor`/`prototype` in `parseJsonSafe`; used null-prototype lookup tables in policy/scoring; and replaced recursive `globMatches`/Tarjan SCC and backtracking regexes with bounded linear/iterative implementations.
+- **CI scaffolding:** Added `permissions: { contents: read }` and `--fail-on error` to `ci init` workflows.
+- **Tests:** Added regression suite `tests/security-audit-hardening.test.mjs` (321/321 tests passing).
+
 ## [1.0.2] - 2026-12-11
 
 ### Added

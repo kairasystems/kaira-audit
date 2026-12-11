@@ -18,52 +18,65 @@ export function parseExcludePatterns(input) {
 export function globMatches(pattern, value) {
   const glob = normalizeExcludePath(pattern).toLowerCase();
   const candidate = normalizeExcludePath(value).toLowerCase();
-  const memo = new Map();
+  const m = glob.length;
+  const n = candidate.length;
+  if (m > 1024 || n > 4096) return false;
 
-  function match(globIndex, valueIndex) {
-    const key = globIndex + ':' + valueIndex;
-    if (memo.has(key)) return memo.get(key);
+  const starIdx = glob.indexOf('*');
+  const qIdx = glob.indexOf('?');
+  if (starIdx === -1 && qIdx === -1) return glob === candidate;
+  const firstWild = starIdx === -1 ? qIdx : qIdx === -1 ? starIdx : Math.min(starIdx, qIdx);
+  if (firstWild > 0 && candidate.slice(0, firstWild) !== glob.slice(0, firstWild)) return false;
 
-    let result;
-    if (globIndex === glob.length) {
-      result = valueIndex === candidate.length;
-    } else if (glob[globIndex] === '*') {
-      if (glob[globIndex + 1] === '*') {
-        if (glob[globIndex + 2] === '/') {
-          result = match(globIndex + 3, valueIndex);
-          if (!result) {
-            const slashIndex = candidate.indexOf('/', valueIndex);
-            result = slashIndex > valueIndex && match(globIndex, slashIndex + 1);
-          }
-        } else {
-          result =
-            match(globIndex + 2, valueIndex) ||
-            (valueIndex < candidate.length && match(globIndex, valueIndex + 1));
-        }
-      } else {
-        result =
-          match(globIndex + 1, valueIndex) ||
-          (valueIndex < candidate.length &&
-            candidate[valueIndex] !== '/' &&
-            match(globIndex, valueIndex + 1));
-      }
-    } else if (glob[globIndex] === '?') {
-      result =
-        valueIndex < candidate.length &&
-        candidate[valueIndex] !== '/' &&
-        match(globIndex + 1, valueIndex + 1);
-    } else {
-      result =
-        valueIndex < candidate.length &&
-        glob[globIndex] === candidate[valueIndex] &&
-        match(globIndex + 1, valueIndex + 1);
-    }
+  const stride = n + 1;
+  const dp = new Uint8Array(4 * stride);
+  dp[(m & 3) * stride + n] = 1;
 
-    memo.set(key, result);
-    return result;
+  const nextSlash = new Int32Array(n + 1);
+  let lastSlash = -1;
+  nextSlash[n] = -1;
+  for (let j = n - 1; j >= 0; j -= 1) {
+    if (candidate[j] === '/') lastSlash = j;
+    nextSlash[j] = lastSlash;
   }
 
-  return match(0, 0);
+  for (let i = m - 1; i >= 0; i -= 1) {
+    const g0 = glob[i];
+    const g1 = glob[i + 1];
+    const g2 = glob[i + 2];
+    const row = (i & 3) * stride;
+    const row1 = ((i + 1) & 3) * stride;
+    const row2 = ((i + 2) & 3) * stride;
+    const row3 = ((i + 3) & 3) * stride;
+    dp.fill(0, row, row + stride);
+    for (let j = n; j >= 0; j -= 1) {
+      let result = false;
+      if (g0 === '*') {
+        if (g1 === '*') {
+          if (g2 === '/') {
+            result = dp[row3 + j] === 1;
+            if (!result && j < n) {
+              const slashIdx = nextSlash[j];
+              if (slashIdx > j) {
+                result = dp[row + slashIdx + 1] === 1;
+              }
+            }
+          } else {
+            result = dp[row2 + j] === 1 || (j < n && dp[row + j + 1] === 1);
+          }
+        } else {
+          result = dp[row1 + j] === 1 || (j < n && candidate[j] !== '/' && dp[row + j + 1] === 1);
+        }
+      } else if (g0 === '?') {
+        result = j < n && candidate[j] !== '/' && dp[row1 + j + 1] === 1;
+      } else {
+        result = j < n && g0 === candidate[j] && dp[row1 + j + 1] === 1;
+      }
+      if (result) dp[row + j] = 1;
+    }
+  }
+
+  return dp[0] === 1;
 }
 
 export function compileExcludePatterns(input) {

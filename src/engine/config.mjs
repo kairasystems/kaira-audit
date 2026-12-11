@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathIsInsideRoot } from './fs/atomic.mjs';
 import {
   CONFIG_JSON_LIMITS,
   assertSafeIdentifier,
@@ -9,9 +10,20 @@ import {
 
 export const DEFAULT_CONFIG_FILE = '.kaira-audit.json';
 
-const FORBIDDEN_KEYS = new Set(['plugins', 'hooks', 'scripts', 'exec', 'command', 'shell']);
+const FORBIDDEN_KEYS = new Set(['plugins', 'hooks', 'scripts', 'exec', 'command', 'shell', '__proto__', 'constructor', 'prototype']);
 const VALID_PROFILES = new Set(['fast', 'deep', 'forensics', 'llm']);
 const VALID_FAIL_ON = new Set(['error', 'warning', 'note', 'none']);
+const MAX_EXCLUDE_PATTERNS = 256;
+const MAX_EXCLUDE_PATTERN_LEN = 512;
+const FORENSICS_BOUNDS = {
+  maxCommits: [1, 100000],
+  maxBlobs: [1, 500000],
+  maxBlobBytes: [1, 52428800],
+  softTimeoutMs: [1000, 600000],
+  bloatWarnBytes: [1, 524288000],
+  bloatErrorBytes: [1, 1073741824],
+  packWarnBytes: [1, 2147483648],
+};
 
 export class ConfigValidationError extends Error {
   constructor(message) {
@@ -84,12 +96,15 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     throw new ConfigValidationError(`Invalid failOn "${parsed.failOn}" in ${filePath}`);
   }
 
-  const adapters = {};
+  const adapters = Object.create(null);
   if (parsed.adapters !== undefined) {
     if (!parsed.adapters || typeof parsed.adapters !== 'object' || Array.isArray(parsed.adapters)) {
       throw new ConfigValidationError(`Invalid "adapters" in ${filePath}: expected object`);
     }
     for (const [id, entry] of Object.entries(parsed.adapters)) {
+      if (FORBIDDEN_KEYS.has(id.toLowerCase())) {
+        throw new ConfigValidationError(`Forbidden adapter key "${id}" in ${filePath}`);
+      }
       try {
         assertSafeIdentifier(id, 'adapter ID');
       } catch (err) {
@@ -131,7 +146,7 @@ export async function loadRepoConfig(repoRoot, options = {}) {
         if (fs.existsSync(absCfg)) {
           const realRoot = fs.realpathSync(absRoot);
           const realCfg = fs.realpathSync(absCfg);
-          if (realCfg !== realRoot && !realCfg.startsWith(realRoot + sep)) {
+          if (!pathIsInsideRoot(realRoot, realCfg)) {
             throw new ConfigValidationError(`Invalid adapters.${id}.configPath "${cp}": symlink escapes repository root`);
           }
         }
@@ -153,8 +168,9 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     const numKeys = ['maxCommits', 'maxBlobs', 'maxBlobBytes', 'softTimeoutMs', 'bloatWarnBytes', 'bloatErrorBytes', 'packWarnBytes'];
     for (const k of numKeys) {
       if (parsed.forensics[k] !== undefined) {
-        if (!Number.isInteger(parsed.forensics[k]) || parsed.forensics[k] < 0) {
-          throw new ConfigValidationError(`Invalid forensics.${k} in ${filePath}`);
+        const [minV, maxV] = FORENSICS_BOUNDS[k];
+        if (!Number.isInteger(parsed.forensics[k]) || parsed.forensics[k] < minV || parsed.forensics[k] > maxV) {
+          throw new ConfigValidationError(`Invalid forensics.${k} in ${filePath}: expected integer ${minV}..${maxV}`);
         }
         forensics[k] = parsed.forensics[k];
       }
@@ -232,12 +248,22 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     }
   }
 
+  const exclude = asStringArray(parsed.exclude, 'exclude');
+  if (exclude.length > MAX_EXCLUDE_PATTERNS) {
+    throw new ConfigValidationError(`Too many exclude patterns in ${filePath} (max ${MAX_EXCLUDE_PATTERNS})`);
+  }
+  for (const pat of exclude) {
+    if (pat.length > MAX_EXCLUDE_PATTERN_LEN) {
+      throw new ConfigValidationError(`Exclude pattern exceeds max length (${MAX_EXCLUDE_PATTERN_LEN}) in ${filePath}`);
+    }
+  }
+
   return {
     exists: true,
     path: filePath,
     profile: parsed.profile,
     archetypes: parsed.archetypes !== undefined ? asStringArray(parsed.archetypes, 'archetypes') : undefined,
-    exclude: asStringArray(parsed.exclude, 'exclude'),
+    exclude,
     failOn: parsed.failOn,
     require: asStringArray(parsed.require, 'require'),
     skip: asStringArray(parsed['skip'], 'skip'),
