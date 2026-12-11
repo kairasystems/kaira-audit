@@ -24,11 +24,14 @@ jobs:
       - name: Verify zero runtime dependencies
         run: node -e "import('node:fs').then(fs => { const p = JSON.parse(fs.readFileSync('package.json', 'utf8')); if (Object.keys(p.dependencies || {}).length > 0) { console.error('Runtime dependencies are not allowed'); process.exit(1); } })"
 
+      - name: Install ast-grep CLI
+        run: npm install -g @ast-grep/cli
+
       - name: Run kaira-audit doctor
         run: node cli/kaira-audit.mjs doctor
 
       - name: Run static security rules (ast-grep)
-        run: npx --yes --package=@ast-grep/cli ast-grep scan --config scripts/ast-grep/sgconfig.yml src cli
+        run: npm run lint:security
 
       - name: Run active test suite
         run: npm test
