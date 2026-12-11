@@ -6,7 +6,7 @@
 
 **Deterministic, secret-safe, graph-backed SARIF audit workbench CLI and read-only localhost viewer.**
 
-[![Release v1.0.1](https://img.shields.io/badge/Release-v1.0.1-0ea5e9)](https://github.com/kairasystems/kaira-audit/releases/tag/v1.0.1)
+[![Release v1.0.2](https://img.shields.io/badge/Release-v1.0.2-0ea5e9)](https://github.com/kairasystems/kaira-audit/releases/tag/v1.0.2)
 [![Node >=18](https://img.shields.io/badge/Node-%3E%3D18%20ESM-339933?logo=node.js&logoColor=white)](./package.json)
 [![Zero Runtime Deps](https://img.shields.io/badge/Dependencies-0%20runtime-00ff9d)](./package.json)
 [![SARIF v2.1.0](https://img.shields.io/badge/Output-SARIF%20v2.1.0-22d3ee)](./docs/adr/0001-producer-viewer-architecture.md)
@@ -145,7 +145,7 @@ Bare invocation (`kaira-audit`, `kaira-audit --help`, or `-v, --version`) prints
 
 | Adapter | Kind | Default Profiles | Activation / Notes |
 | --- | --- | --- | --- |
-| `graph-ast` | Built-in | `fast`, `deep`, `forensics`, `llm` | Headless Node ESM dependency graph, Tarjan SCC cycles, archetypes, precision security rules |
+| `graph-ast` | Built-in | `fast`, `deep`, `forensics`, `llm` | Headless Node ESM dependency graph, Tarjan SCC cycles, archetypes, and deterministic security rules (Node ESM boundaries, Python extraction/SSRF/control-plane boundaries, and Windows MCP stdio durability) |
 | `floor-guard` | Built-in | `fast`, `deep`, `forensics`, `llm` | Enforces `CONSTRAINTS.md` floor rules (suppressions, stubs, skipped tests, weakened gates) |
 | `unicode-smuggle` | Built-in | `fast`, `deep`, `forensics`, `llm` | Detects BiDi override and Unicode Tag smuggling with `\u`-escaped zero-raw-byte diagnostics |
 | `agent-surface` | Built-in | `fast`, `deep`, `forensics`, `llm` | Audits `.mcp.json`, skills, agent manifests, and hooks for shell-exec, credential, and injection cues |
