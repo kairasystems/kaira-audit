@@ -1,10 +1,31 @@
 import fs from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { collectRepoFiles } from '../fs/collect.mjs';
 import { isOversized, isTestFile } from '../graph/parsers.mjs';
-import { CONFIG_JSON_LIMITS, escapeDiagnosticText, parseJsonSafe } from '../json-safety.mjs';
+import { CONFIG_JSON_LIMITS, escapeDiagnosticText, parseJsonSafe, readJsonFileSafeSync } from '../json-safety.mjs';
 import { extractAssignmentLhs, isSecretExemptPath, redactFinding } from '../redaction.mjs';
 import { isBinaryBuffer } from './shared.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SPDX_SNAPSHOT_PATH = join(__dirname, '..', 'data', 'spdx-3.29-snapshot.json');
+const SPDX_SNAPSHOT = readJsonFileSafeSync(SPDX_SNAPSHOT_PATH, {
+  ...CONFIG_JSON_LIMITS,
+  label: 'spdx-3.29-snapshot.json',
+});
+const VALID_SPDX_TOKENS = new Set([
+  ...(SPDX_SNAPSHOT.licenseIds || []),
+  ...(SPDX_SNAPSHOT.deprecatedGnuIds || []),
+]);
+const VALID_SPDX_EXCEPTIONS = new Set(SPDX_SNAPSHOT.exceptions || []);
+const SPDX_FINGERPRINTS = SPDX_SNAPSHOT.fingerprints || {};
+
+export const SPDX_SNAPSHOT_META = Object.freeze({
+  spdxListVersion: SPDX_SNAPSHOT.spdxListVersion,
+  source: SPDX_SNAPSHOT.source,
+  sourceSha256: SPDX_SNAPSHOT.sourceSha256,
+  count: VALID_SPDX_TOKENS.size,
+});
 
 const EMAIL_RE = /\b([A-Za-z0-9._%+-]{1,64})@([A-Za-z0-9.-]+\.[A-Za-z]{2,24})\b/g;
 const IBAN_RE = /\b([A-Z]{2}\d{2}(?:[ \t]?[A-Z0-9]{4}){2,7}(?:[ \t]?[A-Z0-9]{1,4})?)\b/g;
@@ -42,31 +63,6 @@ const PLACEHOLDER_DOMAINS = new Set([
 ]);
 
 const PLACEHOLDER_TLDS = new Set(['local', 'invalid', 'test', 'example', 'localhost']);
-
-const VALID_SPDX_TOKENS = new Set([
-  'MIT',
-  'Apache-2.0',
-  'ISC',
-  'BSD-2-Clause',
-  'BSD-3-Clause',
-  'GPL-2.0-only',
-  'GPL-2.0-or-later',
-  'GPL-3.0-only',
-  'GPL-3.0-or-later',
-  'LGPL-2.1-only',
-  'LGPL-3.0-only',
-  'MPL-2.0',
-  'AGPL-3.0-only',
-  'AGPL-3.0-or-later',
-  'Unlicense',
-  'CC0-1.0',
-  'CC-BY-4.0',
-  'BlueOak-1.0.0',
-  '0BSD',
-  'Zlib',
-  'BSL-1.0',
-  'EPL-2.0',
-]);
 
 const LICENSE_FILE_RE = /^(?:LICENSE(?:\.(?:md|txt))?|LICENCE(?:\.(?:md|txt))?|COPYING(?:\.(?:md|txt))?)$/i;
 const NOTICE_FILE_RE = /^(?:THIRD_PARTY_NOTICES(?:\.(?:md|txt))?|NOTICE(?:\.(?:md|txt))?)$/i;
@@ -144,7 +140,13 @@ function isValidSpdxExpression(licenseField) {
   if (/^SEE LICENSE IN \S+$/i.test(trimmed) || trimmed === 'UNLICENSED') return true;
   const parts = extractSpdxTokens(trimmed);
   if (parts.length === 0) return false;
-  return parts.every((token) => VALID_SPDX_TOKENS.has(token));
+  return parts.every((token) => {
+    const withParts = token.split(/\s+WITH\s+/i);
+    if (withParts.length === 2) {
+      return VALID_SPDX_TOKENS.has(withParts[0].trim()) && VALID_SPDX_EXCEPTIONS.has(withParts[1].trim());
+    }
+    return VALID_SPDX_TOKENS.has(token);
+  });
 }
 
 function isValidPaymentCard(candidate) {
@@ -289,10 +291,19 @@ function parseTomlLicenseField(sectionLines) {
 
 function checkManifestLicenseConsistency(manifestPath, spdxExpr, licenseContent, findings) {
   if (!licenseContent || !licenseContent.trim()) return;
-  const tokens = extractSpdxTokens(spdxExpr);
-  const checkable = tokens.filter((t) => LICENSE_TEXT_SIGNATURES.has(t));
+  const tokens = extractSpdxTokens(spdxExpr).map((t) => t.split(/\s+WITH\s+/i)[0].trim());
+  const normalizedLicense = licenseContent.toLowerCase().replace(/\s+/g, ' ');
+  const checkable = tokens.filter((t) => LICENSE_TEXT_SIGNATURES.has(t) || Array.isArray(SPDX_FINGERPRINTS[t]));
   if (checkable.length === 0) return;
-  const anyMatches = checkable.some((t) => LICENSE_TEXT_SIGNATURES.get(t).test(licenseContent));
+  const anyMatches = checkable.some((t) => {
+    const rx = LICENSE_TEXT_SIGNATURES.get(t);
+    if (rx && rx.test(licenseContent)) return true;
+    const fps = SPDX_FINGERPRINTS[t];
+    if (Array.isArray(fps) && fps.length > 0) {
+      return fps.every((fp) => normalizedLicense.includes(fp.toLowerCase()));
+    }
+    return false;
+  });
   if (!anyMatches) {
     findings.push({
       adapterId: 'hygiene-compliance',

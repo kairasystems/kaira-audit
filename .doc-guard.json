@@ -2,7 +2,7 @@
   "mode": "oss",
   "tier": 1,
   "languages": [
-    "typescript"
+    "javascript"
   ],
   "compliance": [],
   "require": [],

@@ -36,7 +36,7 @@ import { runSecondOpinionAdapter } from './adapters/second-opinion.mjs';
 import { semgrepAdapter } from './adapters/semgrep.mjs';
 import { unicodeSmuggleAdapter } from './adapters/unicode-smuggle.mjs';
 import { writeAuditBundle } from './bundle.mjs';
-import { ConfigValidationError, loadRepoConfig } from './config.mjs';
+import { ConfigValidationError, loadKairaIgnorePatterns, loadRepoConfig } from './config.mjs';
 import { buildCoverageLedger } from './coverage-ledger.mjs';
 import { findBinaryOnPath } from './doctor.mjs';
 import { assignFingerprints } from './fingerprints.mjs';
@@ -297,12 +297,16 @@ export async function runAudit(options = {}) {
   if (!options.outDir) {
     await assertNoSymlinkEscape(repoRoot, outDir);
   }
-  const toolVersion = options.toolVersion || '1.0.1';
+  const toolVersion = options.toolVersion || '1.1.0';
   const formats = normalizeScanFormats(options.formats);
 
   const repoConfig = await loadRepoConfig(repoRoot, { configPath: options.configPath });
   const profile = options.profile || repoConfig.profile || 'fast';
-  const excludePatterns = [...(repoConfig.exclude || []), ...(options.excludePatterns || [])];
+  const kairaIgnore = loadKairaIgnorePatterns(repoRoot);
+  const excludePatterns = [...kairaIgnore, ...(repoConfig.exclude || []), ...(options.excludePatterns || [])];
+  const excludeRules = Array.isArray(options.excludeRules)
+    ? options.excludeRules.map((r) => String(r || '').trim()).filter(Boolean)
+    : [];
   const archetypes = options.archetypes || repoConfig.archetypes;
   const failOn = options.failOn || repoConfig.failOn || 'error';
 
@@ -418,6 +422,8 @@ export async function runAudit(options = {}) {
     const fgRes = await floorGuardAdapter.run({
       repoRoot,
       baseRef: options.baseRef,
+      floorGuardBin: options.floorGuardBin,
+      forceFallback: options.forceFloorGuardFallback,
     });
     const fgRequiredFail = Boolean(fgRes.failed && required.has('floor-guard'));
     if (fgRequiredFail) executionError = true;
@@ -704,9 +710,21 @@ export async function runAudit(options = {}) {
     });
   }
 
+  const matchesExcludedRule = (ruleId) => {
+    for (const pat of excludeRules) {
+      if (pat === ruleId) return true;
+      if (pat.endsWith('*') && String(ruleId || '').startsWith(pat.slice(0, -1))) return true;
+    }
+    return false;
+  };
+
   const allFindings = [];
   const processedRuns = rawRuns.map((run) => {
-    const redacted = (run.findings || []).map((f) => redactFinding({ ...f, adapterId: run.adapterId }));
+    const filteredRaw =
+      excludeRules.length > 0
+        ? (run.findings || []).filter((f) => !matchesExcludedRule(f.ruleId))
+        : run.findings || [];
+    const redacted = filteredRaw.map((f) => redactFinding({ ...f, adapterId: run.adapterId }));
     const fingerprinted = assignFingerprints(redacted);
     const scored = fingerprinted.map((f) => ({
       ...f,

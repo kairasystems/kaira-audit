@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 180" width="960" height="180" fill="none">
+  <rect width="960" height="180" fill="#F7F9FB"/>
+  <rect x="0.5" y="0.5" width="959" height="179" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="6" height="180" fill="#003580"/>
+  <text x="44" y="56" fill="#003580" font-family="'JetBrains Mono', monospace" font-size="14" font-weight="600" letter-spacing="2.4">K // 02 AUDIT · KAIRA ENGINEERING KIT</text>
+  <text x="44" y="106" fill="#0F172A" font-family="'Inter', system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="0.5">Kaira Audit</text>
+  <text x="44" y="136" fill="#334155" font-family="'Inter', system-ui, sans-serif" font-size="15" font-weight="400">Graph-backed SARIF security, secrets, Git forensics &amp; unified triage workbench</text>
+  <path d="M44 156 Q260 148 480 156 T916 156" stroke="#003580" stroke-width="1.5" fill="none"/>
+</svg>

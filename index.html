@@ -20,7 +20,7 @@
     <meta name="twitter:title" content="Kaira Audit — Graph-Backed Security &amp; Architecture Workbench">
     <meta name="twitter:description" content="Deterministic, secret-safe SARIF audit workbench and interactive blast-radius graph viewer.">
     <meta name="twitter:image" content="assets/kaira-audit-social.svg">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300ff9d' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M13 2 4 14h6l-1 8 9-12h-6l1-8z'/></svg>">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2360A5FA' stroke-width='2.2' stroke-linecap='square' stroke-linejoin='miter'><path d='M13 2 4 14h6l-1 8 9-12h-6l1-8z'/></svg>">
     <script src="./vendor/react/react.production.min.js"></script>
     <script src="./vendor/react-dom/react-dom.production.min.js"></script>
     <script src="./vendor/babel/babel.min.js"></script>
@@ -38,17 +38,17 @@
 @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:500;font-display:swap;src:url('./vendor/jetbrains-mono/jetbrains-mono-latin-500-normal.woff2') format('woff2')}
 @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:600;font-display:swap;src:url('./vendor/jetbrains-mono/jetbrains-mono-latin-600-normal.woff2') format('woff2')}
 @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;font-display:swap;src:url('./vendor/jetbrains-mono/jetbrains-mono-latin-700-normal.woff2') format('woff2')}
-:root{color-scheme:light dark;accent-color:var(--acc);scrollbar-color:var(--border) transparent;--bg0:#0a0a0c;--bg1:#0f0f12;--bg2:#161619;--bg3:#1c1c21;--bg4:#252529;--hover:#2a2a30;--border:#2d2d35;--border2:#222228;--t0:#f0f0f2;--t1:#c8c8cd;--t2:#9494a0;--t3:#6e6e7a;--acc:#00ff9d;--acc2:#00cc7d;--accbg:rgba(0,255,157,0.08);--blue:#4d9fff;--purple:#a78bfa;--orange:#ff9f43;--red:#ff5f5f;--cyan:#22d3ee;--pink:#ec4899;--green:#22c55e}
+:root{color-scheme:light dark;accent-color:var(--acc);scrollbar-color:var(--border) transparent;--bg0:#0F172A;--bg1:#111C33;--bg2:#1E293B;--bg3:#243247;--bg4:#334155;--hover:#334155;--border:#334155;--border2:#1E293B;--t0:#F7F9FB;--t1:#CBD5E1;--t2:#94A3B8;--t3:#64748B;--acc:#60A5FA;--acc2:#3B82F6;--accbg:rgba(96,165,250,0.12);--blue:#60A5FA;--purple:#818CF8;--orange:#F59E0B;--red:#EF4444;--cyan:#003580;--pink:#EC4899;--green:#16A34A}
 :root:has(> head > meta[name="color-scheme"][content="dark"]){color-scheme:dark}
 :root:has(> head > meta[name="color-scheme"][content="light"]){color-scheme:light}
-.light{--bg0:#ffffff;--bg1:#f8fafc;--bg2:#f1f5f9;--bg3:#e2e8f0;--bg4:#cbd5e1;--hover:#e2e8f0;--border:#cbd5e1;--border2:#e2e8f0;--t0:#0f172a;--t1:#334155;--t2:#475569;--t3:#64748b;--acc:#059669;--acc2:#047857;--accbg:rgba(5,150,105,0.1)}
+.light{--bg0:#F7F9FB;--bg1:#FFFFFF;--bg2:#F1F5F9;--bg3:#E2E8F0;--bg4:#CBD5E1;--hover:#E2E8F0;--border:#CBD5E1;--border2:#E2E8F0;--t0:#0F172A;--t1:#334155;--t2:#475569;--t3:#64748B;--acc:#003580;--acc2:#002A66;--accbg:rgba(0,53,128,0.08)}
 ::selection{background:color-mix(in srgb,var(--acc) 28%,transparent);color:var(--t0)}
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:'JetBrains Mono',monospace;background:var(--bg0);color:var(--t0);height:100vh;height:100dvh;min-height:100vh;min-height:100dvh;overflow:hidden}
 .app{display:flex;height:100vh;height:100dvh;min-height:100vh;min-height:100dvh;flex-direction:column}
 .topbar{min-height:48px;background:var(--bg1);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 14px;gap:10px;flex-shrink:0;position:relative;z-index:120}
 .logo{display:flex;align-items:center;gap:10px;cursor:pointer}
-.logo-mark{width:28px;height:28px;background:linear-gradient(135deg,var(--acc),var(--cyan));border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--bg0)}
+.logo-mark{width:28px;height:28px;background:#003580;border-radius:0px;display:flex;align-items:center;justify-content:center;color:#F7F9FB}
 .logo-text{font-size:14px;font-weight:700;color:var(--acc)}
 .icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;line-height:0;color:currentColor}
 .icon svg{display:block;width:100%;height:100%}

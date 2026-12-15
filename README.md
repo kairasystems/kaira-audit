@@ -1,20 +1,33 @@
 <div align="center">
 
-<img src="./assets/kaira-audit-social.svg" alt="Kaira Audit — Graph-Backed SARIF Security and Architecture Workbench" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/header-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/header-light.svg" />
+  <img src="./assets/header-light.svg" alt="K // 02 AUDIT — Kaira Audit" width="960" />
+</picture>
 
 # Kaira Audit
 
 **Deterministic, secret-safe, graph-backed SARIF audit workbench CLI and read-only localhost viewer.**
 
-[![Release v1.0.4](https://img.shields.io/badge/Release-v1.0.4-0ea5e9)](https://github.com/kairasystems/kaira-audit/releases/tag/v1.0.4)
-[![Node >=18](https://img.shields.io/badge/Node-%3E%3D18%20ESM-339933?logo=node.js&logoColor=white)](./package.json)
-[![Zero Runtime Deps](https://img.shields.io/badge/Dependencies-0%20runtime-00ff9d)](./package.json)
-[![SARIF v2.1.0](https://img.shields.io/badge/Output-SARIF%20v2.1.0-22d3ee)](./docs/adr/0001-producer-viewer-architecture.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-a78bfa)](./LICENSE)
+[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-003580)](https://github.com/kairasystems/kaira-audit/releases/tag/v1.1.0)
+[![Node >=18](https://img.shields.io/badge/Node-%3E%3D18%20ESM-0F172A?logo=node.js&logoColor=white)](./package.json)
+[![Zero Runtime Deps](https://img.shields.io/badge/Dependencies-0%20runtime-003580)](./package.json)
+[![SARIF v2.1.0](https://img.shields.io/badge/Output-SARIF%20v2.1.0-334155)](./docs/adr/0001-producer-viewer-architecture.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F172A)](./LICENSE)
 
 <img src="./assets/kaira-audit-ui.png" alt="Kaira Audit Read-Only Localhost Workbench" width="100%" />
 
 </div>
+
+---
+
+## Kaira Engineering Kit
+
+`kaira-audit` (`K // 02 AUDIT`) works 100% standalone and serves as the unified SARIF 2.1.0 (`kaira/v1`) triage workbench for the **Kaira Engineering Kit**:
+- **`K // 01 KIT` (`kaira-kit`):** Diff-scoped anti-cheating floor (`floor-guard.mjs` CLI spoke delegated automatically when installed) and high-rigor TDD workflows.
+- **`K // 03 DOC` (`kaira-doc`):** Deterministic Diátaxis docs, Archiving ADRs, SPDX 3.29 licensing, and GitHub/Forgejo governance.
+- **Unified Ingestion & Config:** `kaira-audit view` and `kaira-audit baseline` automatically ingest sibling `.kaira/reports/*.sarif` reports from `kaira-doc` and `kaira-kit`, `.kaira-audit.json` falls back to `.kaira.json#audit` + `.kaira/ignore`, and `kaira-audit --capabilities` emits `kaira-spoke/v1` metadata.
 
 ---
 

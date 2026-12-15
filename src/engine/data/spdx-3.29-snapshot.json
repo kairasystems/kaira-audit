@@ -1,0 +1,477 @@
+{
+  "spdxListVersion": "3.29.0",
+  "source": "kaira-doc/references/licensing/catalog.json",
+  "sourceSha256": "aa44bc143d48ecd5123d55722a798df903e9833cfe7e273d882ea93d4210252e",
+  "licenseIds": [
+    "0BSD",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+    "APSL-2.0",
+    "Apache-2.0",
+    "Artistic-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSD-3-Clause-No-Military-License",
+    "BSD-4-Clause",
+    "BSL-1.0",
+    "BUSL-1.1",
+    "BlueOak-1.0.0",
+    "CAL-1.0",
+    "CC-BY-4.0",
+    "CC-BY-NC-4.0",
+    "CC-BY-NC-ND-4.0",
+    "CC-BY-NC-SA-4.0",
+    "CC-BY-ND-4.0",
+    "CC-BY-SA-4.0",
+    "CC0-1.0",
+    "CDDL-1.0",
+    "CDDL-1.1",
+    "CDLA-Permissive-2.0",
+    "CDLA-Sharing-1.0",
+    "CECILL-2.1",
+    "CERN-OHL-P-2.0",
+    "CERN-OHL-S-2.0",
+    "CERN-OHL-W-2.0",
+    "CPAL-1.0",
+    "Community-Spec-1.0",
+    "DL-DE-BY-2.0",
+    "EPL-2.0",
+    "EUPL-1.2",
+    "Elastic-2.0",
+    "FSL-1.1-ALv2",
+    "FSL-1.1-MIT",
+    "GFDL-1.3-or-later",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "IPA",
+    "ISC",
+    "JSON",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "LPPL-1.3c",
+    "LiLiQ-P-1.1",
+    "LiLiQ-R+-1.1",
+    "LiLiQ-R-1.1",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "MS-PL",
+    "MS-RL",
+    "MulanPSL-2.0",
+    "NCSA",
+    "NLOD-2.0",
+    "ODC-By-1.0",
+    "ODbL-1.0",
+    "OFL-1.1",
+    "OFL-1.1-RFN",
+    "OFL-1.1-no-RFN",
+    "OGL-UK-3.0",
+    "OSL-3.0",
+    "OpenMDW-1.0",
+    "OpenMDW-1.1",
+    "OpenRAIL-M",
+    "OpenSSL",
+    "PDDL-1.0",
+    "PHP-3.01",
+    "PSF-2.0",
+    "Parity-7.0.0",
+    "PolyForm-Free-Trial-1.0.0",
+    "PolyForm-Internal-Use-1.0.0",
+    "PolyForm-Noncommercial-1.0.0",
+    "PolyForm-Perimeter-1.0.0",
+    "PolyForm-Shield-1.0.0",
+    "PolyForm-Small-Business-1.0.0",
+    "PostgreSQL",
+    "Python-2.0.1",
+    "RPL-1.5",
+    "RSALv2",
+    "Ruby",
+    "SSPL-1.0",
+    "SUL-1.0",
+    "Sleepycat",
+    "TAPR-OHL-1.0",
+    "UPL-1.0",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "W3C-20150513",
+    "WTFPL",
+    "ZPL-2.1",
+    "Zlib",
+    "blessing",
+    "curl",
+    "etalab-2.0"
+  ],
+  "deprecatedGnuIds": [
+    "GPL-1.0",
+    "GPL-2.0",
+    "GPL-3.0",
+    "LGPL-2.0",
+    "LGPL-2.1",
+    "LGPL-3.0",
+    "AGPL-1.0",
+    "AGPL-3.0"
+  ],
+  "exceptions": [
+    "LLVM-exception",
+    "Classpath-exception-2.0",
+    "GCC-exception-3.1",
+    "Bison-exception-2.2",
+    "Autoconf-exception-3.0",
+    "Font-exception-2.0"
+  ],
+  "fingerprints": {
+    "MIT-0": [
+      "mit no attribution",
+      "to deal in the software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the software"
+    ],
+    "MIT": [
+      "the above copyright notice and this permission notice shall be included in all copies or substantial portions of the software"
+    ],
+    "0BSD": [
+      "permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted."
+    ],
+    "ISC": [
+      "permission to use, copy, modify, and/or distribute this software for any purpose with or without fee",
+      "provided that the above copyright notice and this permission notice appear in all copies"
+    ],
+    "Apache-2.0": [
+      "apache license",
+      "version 2.0, january 2004"
+    ],
+    "BSD-4-Clause": [
+      "all advertising materials mentioning features or use of this software must display the following acknowledgement"
+    ],
+    "BSD-3-Clause": [
+      "redistributions of source code must retain the above copyright notice",
+      "neither the name of"
+    ],
+    "BSD-2-Clause": [
+      "redistributions of source code must retain the above copyright notice",
+      "redistributions in binary form must reproduce the above copyright notice"
+    ],
+    "BSL-1.0": [
+      "boost software license - version 1.0"
+    ],
+    "Zlib": [
+      "this software is provided 'as-is', without any express or implied warranty",
+      "origin of this software must not be misrepresented"
+    ],
+    "BlueOak-1.0.0": [
+      "blue oak model license"
+    ],
+    "UPL-1.0": [
+      "universal permissive license"
+    ],
+    "PostgreSQL": [
+      "postgresql license"
+    ],
+    "PSF-2.0": [
+      "python software foundation license version 2"
+    ],
+    "Python-2.0.1": [
+      "psf license agreement for python",
+      "python software foundation"
+    ],
+    "NCSA": [
+      "university of illinois/ncsa open source license"
+    ],
+    "curl": [
+      "permission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted",
+      "except as contained in this notice, the name of a copyright holder shall not be used in advertising"
+    ],
+    "MulanPSL-2.0": [
+      "mulan permissive software license, version 2"
+    ],
+    "Unlicense": [
+      "this is free and unencumbered software released into the public domain"
+    ],
+    "MS-PL": [
+      "microsoft public license (ms-pl)"
+    ],
+    "Unicode-3.0": [
+      "unicode license v3"
+    ],
+    "ZPL-2.1": [
+      "zope public license (zpl) version 2.1"
+    ],
+    "PHP-3.01": [
+      "the php license, version 3.01"
+    ],
+    "W3C-20150513": [
+      "world wide web consortium",
+      "permission to copy, modify, and distribute this work"
+    ],
+    "Community-Spec-1.0": [
+      "community specification license 1.0"
+    ],
+    "Ruby": [
+      "you may make and give away verbatim copies of the source form of the software without restriction",
+      "you may distribute the software in object code or executable form"
+    ],
+    "MPL-2.0": [
+      "mozilla public license version 2.0"
+    ],
+    "CDDL-1.0": [
+      "common development and distribution license",
+      "version 1.0"
+    ],
+    "CDDL-1.1": [
+      "common development and distribution license (cddl) version 1.1"
+    ],
+    "MS-RL": [
+      "microsoft reciprocal license (ms-rl)"
+    ],
+    "LGPL-2.1-only": [
+      "gnu lesser general public license",
+      "version 2.1, february 1999"
+    ],
+    "LGPL-2.1-or-later": [
+      "gnu lesser general public license",
+      "version 2.1, february 1999",
+      "any later version"
+    ],
+    "LGPL-3.0-only": [
+      "gnu lesser general public license",
+      "this version of the gnu lesser general public license incorporates the terms and conditions of version 3"
+    ],
+    "LGPL-3.0-or-later": [
+      "gnu lesser general public license version 3, 29 june 2007"
+    ],
+    "EPL-2.0": [
+      "eclipse public license - v 2.0"
+    ],
+    "Artistic-2.0": [
+      "artistic license 2.0"
+    ],
+    "LiLiQ-P-1.1": [
+      "licence libre du québec – permissive",
+      "version 1.1"
+    ],
+    "LiLiQ-R-1.1": [
+      "licence libre du québec – réciprocité (liliq-r)",
+      "version 1.1"
+    ],
+    "LiLiQ-R+-1.1": [
+      "licence libre du québec – réciprocité forte",
+      "version 1.1"
+    ],
+    "LPPL-1.3c": [
+      "the latex project public license",
+      "version 1.3c"
+    ],
+    "GPL-2.0-only": [
+      "gnu general public license",
+      "version 2, june 1991"
+    ],
+    "GPL-2.0-or-later": [
+      "gnu general public license",
+      "version 2, june 1991",
+      "any later version"
+    ],
+    "GPL-3.0-only": [
+      "gnu general public license",
+      "version 3, 29 june 2007"
+    ],
+    "GPL-3.0-or-later": [
+      "gnu general public license version 3, 29 june 2007"
+    ],
+    "CECILL-2.1": [
+      "cecill free software license agreement",
+      "version 2.1"
+    ],
+    "Sleepycat": [
+      "redistribution of the software in any form must be accompanied by information on how to obtain complete source code for the"
+    ],
+    "APSL-2.0": [
+      "apple public source license",
+      "version 2.0"
+    ],
+    "CPAL-1.0": [
+      "common public attribution license version 1.0"
+    ],
+    "RPL-1.5": [
+      "reciprocal public license 1.5"
+    ],
+    "AGPL-3.0-only": [
+      "gnu affero general public license version 3, 19 november 2007"
+    ],
+    "AGPL-3.0-or-later": [
+      "spdx-license-identifier: agpl-3.0-or-later"
+    ],
+    "EUPL-1.2": [
+      "european union public licence",
+      "v. 1.2"
+    ],
+    "OSL-3.0": [
+      "open software license v. 3.0"
+    ],
+    "CAL-1.0": [
+      "cryptographic autonomy license"
+    ],
+    "BUSL-1.1": [
+      "business source license 1.1",
+      "change date"
+    ],
+    "FSL-1.1-ALv2": [
+      "functional source license",
+      "alv2 future license"
+    ],
+    "FSL-1.1-MIT": [
+      "functional source license",
+      "mit future license"
+    ],
+    "Elastic-2.0": [
+      "elastic license 2.0"
+    ],
+    "SSPL-1.0": [
+      "server side public license"
+    ],
+    "SUL-1.0": [
+      "sustainable use license"
+    ],
+    "RSALv2": [
+      "redis source available license"
+    ],
+    "PolyForm-Noncommercial-1.0.0": [
+      "polyform noncommercial license 1.0.0"
+    ],
+    "PolyForm-Free-Trial-1.0.0": [
+      "polyform free trial license 1.0.0"
+    ],
+    "PolyForm-Internal-Use-1.0.0": [
+      "polyform internal use license 1.0.0"
+    ],
+    "PolyForm-Small-Business-1.0.0": [
+      "polyform small business license 1.0.0"
+    ],
+    "PolyForm-Perimeter-1.0.0": [
+      "polyform perimeter license 1.0.0"
+    ],
+    "PolyForm-Shield-1.0.0": [
+      "polyform shield license 1.0.0"
+    ],
+    "Parity-7.0.0": [
+      "parity public license 7.0.0"
+    ],
+    "JSON": [
+      "the software shall be used for good, not evil."
+    ],
+    "OpenSSL": [
+      "this product includes software developed by the openssl project"
+    ],
+    "WTFPL": [
+      "do what the fuck you want to public license"
+    ],
+    "blessing": [
+      "may you do good and not evil"
+    ],
+    "BSD-3-Clause-No-Military-License": [
+      "not for military use",
+      "redistribution and use in source and binary forms"
+    ],
+    "CC0-1.0": [
+      "cc0 1.0 universal"
+    ],
+    "CC-BY-4.0": [
+      "creative commons attribution 4.0 international"
+    ],
+    "CC-BY-SA-4.0": [
+      "creative commons attribution-sharealike 4.0 international"
+    ],
+    "CC-BY-NC-4.0": [
+      "creative commons attribution-noncommercial 4.0 international"
+    ],
+    "CC-BY-ND-4.0": [
+      "creative commons attribution-noderivatives 4.0 international"
+    ],
+    "CC-BY-NC-SA-4.0": [
+      "creative commons attribution-noncommercial-sharealike 4.0 international"
+    ],
+    "CC-BY-NC-ND-4.0": [
+      "creative commons attribution-noncommercial-noderivatives 4.0 international"
+    ],
+    "GFDL-1.3-or-later": [
+      "gnu free documentation license"
+    ],
+    "ODbL-1.0": [
+      "open data commons open database license"
+    ],
+    "ODC-By-1.0": [
+      "open data commons attribution license"
+    ],
+    "PDDL-1.0": [
+      "odc public domain dedication and licence (pddl)"
+    ],
+    "CDLA-Permissive-2.0": [
+      "community data license agreement",
+      "permissive, version 2.0"
+    ],
+    "CDLA-Sharing-1.0": [
+      "community data license agreement",
+      "sharing, version 1.0"
+    ],
+    "OGL-UK-3.0": [
+      "open government licence for public sector information",
+      "version 3.0"
+    ],
+    "NLOD-2.0": [
+      "norwegian licence for open government data (nlod) 2.0"
+    ],
+    "DL-DE-BY-2.0": [
+      "data licence germany",
+      "attribution",
+      "version 2.0"
+    ],
+    "etalab-2.0": [
+      "licence ouverte",
+      "version 2.0",
+      "etalab"
+    ],
+    "OFL-1.1": [
+      "sil open font license version 1.1"
+    ],
+    "OFL-1.1-RFN": [
+      "sil open font license version 1.1",
+      "with reserved font name"
+    ],
+    "OFL-1.1-no-RFN": [
+      "sil open font license version 1.1",
+      "with no reserved font name"
+    ],
+    "IPA": [
+      "ipa font license agreement v1.0"
+    ],
+    "Ubuntu-font-1.0": [
+      "ubuntu font licence",
+      "version 1.0"
+    ],
+    "CERN-OHL-S-2.0": [
+      "cern open hardware licence version 2 - strongly reciprocal"
+    ],
+    "CERN-OHL-W-2.0": [
+      "cern open hardware licence version 2 - weakly reciprocal"
+    ],
+    "CERN-OHL-P-2.0": [
+      "cern open hardware licence version 2 - permissive"
+    ],
+    "TAPR-OHL-1.0": [
+      "tapr open hardware license",
+      "version 1.0"
+    ],
+    "OpenMDW-1.1": [
+      "openmdw license agreement, version 1.1"
+    ],
+    "OpenMDW-1.0": [
+      "openmdw",
+      "1.0"
+    ],
+    "OpenRAIL-M": [
+      "openrail-m"
+    ]
+  }
+}

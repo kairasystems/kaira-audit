@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <rect width="128" height="128" fill="#0F172A"/>
+  <rect x="0.5" y="0.5" width="127" height="127" stroke="#334155" stroke-width="1"/>
+  <rect x="0" y="0" width="128" height="4" fill="#003580"/>
+  <text x="16" y="42" fill="#60A5FA" font-family="'JetBrains Mono', monospace" font-size="13" font-weight="500" letter-spacing="1.5">K // 02</text>
+  <text x="16" y="78" fill="#F7F9FB" font-family="'Inter', system-ui, sans-serif" font-size="28" font-weight="600" letter-spacing="1.5">AUDIT</text>
+  <path d="M16 100 Q40 94 64 100 T112 100" stroke="#60A5FA" stroke-width="1.5" fill="none"/>
+</svg>

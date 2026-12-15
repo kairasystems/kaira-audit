@@ -1,4 +1,24 @@
-export const ENGINE_VERSION = '1.0.1';
+export const ENGINE_VERSION = '1.1.0';
+
+export function getCapabilitiesPayload(version = ENGINE_VERSION) {
+  return {
+    protocol: 'kaira-spoke/v1',
+    tool: 'kaira-audit',
+    version,
+    ownedCategories: [
+      'graph-ast',
+      'secrets',
+      'unicode-smuggle',
+      'agent-surface',
+      'pii-hygiene',
+      'git-forensics',
+      'sast-sca-external',
+      'sarif-workbench',
+    ],
+    formats: ['sarif', 'json', 'markdown', 'junit'],
+    subcommands: ['scan', 'view', 'baseline', 'ci', 'doctor'],
+  };
+}
 
 export { runDoctor, findBinaryOnPath } from './doctor.mjs';
 export {
@@ -53,12 +73,18 @@ export { graphAstAdapter } from './adapters/graph-ast.mjs';
 export { unicodeSmuggleAdapter, scanUnicodeSmuggling } from './adapters/unicode-smuggle.mjs';
 export { agentSurfaceAdapter, isAgentSurfacePath, scanAgentSurfaceFiles } from './adapters/agent-surface.mjs';
 export {
+  SPDX_SNAPSHOT_META,
   hygieneComplianceAdapter,
   isValidIban,
   isValidLuhn,
   scanHygieneCompliance,
 } from './adapters/hygiene-compliance.mjs';
-export { floorGuardAdapter } from './adapters/floor-guard.mjs';
+export { discoverFloorGuardSpoke, floorGuardAdapter } from './adapters/floor-guard.mjs';
+export {
+  discoverExternalSarifFiles,
+  loadExternalSarifReports,
+  mergeExternalSarifIntoBundle,
+} from './external-sarif.mjs';
 export { gitForensicsAdapter } from './adapters/git-forensics.mjs';
 export { gitleaksAdapter, deduplicateGitleaksFindings } from './adapters/gitleaks.mjs';
 export { banditAdapter } from './adapters/bandit.mjs';
@@ -156,7 +182,14 @@ export {
   writeBaselineFile,
   getBaselineStatus,
 } from './ratchet.mjs';
-export { DEFAULT_CONFIG_FILE, ConfigValidationError, loadRepoConfig } from './config.mjs';
+export {
+  DEFAULT_CONFIG_FILE,
+  KAIRA_CONFIG_FILE,
+  KAIRA_IGNORE_FILE,
+  ConfigValidationError,
+  loadKairaIgnorePatterns,
+  loadRepoConfig,
+} from './config.mjs';
 export {
   EXTERNAL_ADAPTERS,
   HARDENED_GIT_PREFIX,

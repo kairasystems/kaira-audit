@@ -49,6 +49,21 @@ export function computeKairaFingerprint(finding, occurrenceIndex = 0) {
 export function assignFingerprints(findings) {
   const counters = new Map();
   return (findings || []).map((finding) => {
+    const extFp =
+      typeof finding.externalFingerprint === 'string' && finding.externalFingerprint.trim()
+        ? finding.externalFingerprint.trim()
+        : null;
+    if (extFp) {
+      return {
+        ...finding,
+        occurrenceIndex: 0,
+        fingerprint: extFp,
+        partialFingerprints: {
+          ...(finding.partialFingerprints || {}),
+          'kaira/v1': extFp,
+        },
+      };
+    }
     const { parts } = buildStructuralKeyParts(finding);
     const scopeKey = parts.join('\0');
     const occ = counters.get(scopeKey) || 0;

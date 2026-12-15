@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import { dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mergeExternalSarifIntoBundle } from '../engine/external-sarif.mjs';
 import { pathIsInsideRoot } from '../engine/fs/atomic.mjs';
 import {
   ARTIFACT_JSON_LIMITS,
@@ -125,7 +126,7 @@ async function assertBundleFileInRoot(realRoot, filePath, bundleRoot) {
   return realFile;
 }
 
-export async function loadBundleFromDir(bundleDir) {
+export async function loadBundleFromDir(bundleDir, options = {}) {
   const root = resolve(bundleDir);
   let realRoot;
   try {
@@ -214,16 +215,27 @@ export async function loadBundleFromDir(bundleDir) {
     }
   }
 
-  return {
+  const bundle = {
     manifest,
     sarif,
     graph: sanitizedGraph,
     coverageLedger,
   };
+
+  const explicitReportsDir = options.reportsDir ? resolve(options.reportsDir) : null;
+  const autoReportsDir =
+    !explicitReportsDir && options.includeExternalReports !== false && basename(root) === '.kaira-audit'
+      ? join(dirname(root), '.kaira', 'reports')
+      : null;
+  const targetReportsDir = explicitReportsDir || autoReportsDir;
+  if (targetReportsDir) {
+    return mergeExternalSarifIntoBundle(bundle, targetReportsDir);
+  }
+  return bundle;
 }
 
-export async function createViewerServer({ bundleDir, uiRoot = DEFAULT_UI_ROOT }) {
-  const bundle = await loadBundleFromDir(bundleDir);
+export async function createViewerServer({ bundleDir, reportsDir = null, uiRoot = DEFAULT_UI_ROOT }) {
+  const bundle = await loadBundleFromDir(bundleDir, { reportsDir });
   const bundleJson = JSON.stringify(bundle);
   const indexHtmlPath = join(resolve(uiRoot), 'index.html');
   const vendorRoot = join(resolve(uiRoot), 'vendor');
@@ -338,12 +350,13 @@ export function openBrowser(url, spawnFn = spawn, stderr = process.stderr) {
 
 export async function startViewerServer({
   bundleDir,
+  reportsDir = null,
   port = 4173,
   open = true,
   uiRoot = DEFAULT_UI_ROOT,
   io = { stdout: process.stdout, stderr: process.stderr },
 }) {
-  const server = await createViewerServer({ bundleDir, uiRoot });
+  const server = await createViewerServer({ bundleDir, reportsDir, uiRoot });
   await new Promise((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
     server.listen(port, '127.0.0.1', () => {

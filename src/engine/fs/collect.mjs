@@ -65,6 +65,7 @@ function walk(root, current, files, options) {
     }
     const full = path.join(current, entry.name);
     const repoPath = path.relative(root, full).split(path.sep).join('/');
+    if (repoPath === '.kaira/reports' || repoPath.startsWith('.kaira/reports/')) continue;
     if (matchesExcludePattern(options.excludePatterns, repoPath, entry.name)) continue;
     if (entry.isDirectory()) {
       walk(root, full, files, options);

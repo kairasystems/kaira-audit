@@ -9,7 +9,9 @@ import {
   PRIORITY_TRANSPARENCY_LABEL,
   buildBaselineDocument,
   getBaselineStatus,
+  getCapabilitiesPayload,
   loadBaseline,
+  loadExternalSarifReports,
   runAudit,
   runCiInit,
   runDoctor,
@@ -60,20 +62,21 @@ export function formatHelp(command = null) {
       '  --llm-dry-run                        Build scrubbed LLM packet without invoking model',
       '  --fail-on-confirmed-llm              Exit 1 on unsuppressed confirmed LLM findings',
       '  --format <list>                      Comma-separated outputs: sarif,json,markdown,junit',
+      '  --exclude-rules <csv>                Exclude exact rule IDs or prefix* patterns',
       '  --report-out <path>                  Override output path for markdown/junit reports',
       '  --json                               Emit machine-readable JSON summary',
     ].join('\n');
   }
   if (command === 'view') {
     return [
-      'Usage: kaira-audit view [bundle-dir] [--port <port>] [--no-open]',
+      'Usage: kaira-audit view [bundle-dir] [--reports <dir>] [--port <port>] [--no-open]',
       '',
       'Start a read-only loopback (127.0.0.1) Viewer Session for an Audit Bundle.',
     ].join('\n');
   }
   if (command === 'baseline') {
     return [
-      'Usage: kaira-audit baseline <status|update|prune> [dir] [--baseline <path>] [--waivers <path>] [--json]',
+      'Usage: kaira-audit baseline <status|update|prune> [dir] [--baseline <path>] [--waivers <path>] [--reports <dir>] [--json]',
       '',
       'Inspect or maintain .kaira-audit.baseline.json and .kaira-audit.waivers.json.',
     ].join('\n');
@@ -98,6 +101,7 @@ export function formatHelp(command = null) {
     '  doctor [dir]                     Verify Node >=18, vendored WASMs, git, and PATH adapters',
     '',
     'Global options:',
+    '  --capabilities   Print kaira-spoke/v1 capability JSON and exit 0',
     '  -h, --help       Show usage information',
     '  -v, --version    Show version number',
   ].join('\n');
@@ -138,6 +142,7 @@ function parseScanArgs(rest) {
     llmDryRun: false,
     failOnConfirmedLlm: false,
     formats: ['sarif'],
+    excludeRules: [],
     reportOut: null,
     json: false,
   };
@@ -168,6 +173,7 @@ function parseScanArgs(rest) {
         '--llm-bin',
         '--cache-dir',
         '--format',
+        '--exclude-rules',
         '--report-out',
       ].includes(tok)
     ) {
@@ -202,6 +208,8 @@ function parseScanArgs(rest) {
           return { kind: 'error', message: `Invalid --format value: ${val}` };
         }
         opts.formats = parts;
+      } else if (tok === '--exclude-rules') {
+        opts.excludeRules.push(...val.split(',').map((s) => s.trim()).filter(Boolean));
       } else if (tok === '--report-out') opts.reportOut = val;
     } else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for scan: ${tok}` };
     else if (!positionalSeen) {
@@ -219,17 +227,18 @@ function parseBaselineArgs(rest) {
   if (!action || !['status', 'update', 'prune'].includes(action)) {
     return { kind: 'error', message: `baseline requires subcommand <status|update|prune>` };
   }
-  const opts = { targetDir: '.', baselinePath: null, waiversPath: null, json: false };
+  const opts = { targetDir: '.', baselinePath: null, waiversPath: null, reportsDir: null, json: false };
   let positionalSeen = false;
   for (let i = 1; i < rest.length; i++) {
     const tok = rest[i];
     if (tok === '--json') opts.json = true;
-    else if (tok === '--baseline' || tok === '--waivers') {
+    else if (tok === '--baseline' || tok === '--waivers' || tok === '--reports') {
       const taken = takeOptionValue(rest, i, tok);
       if (taken.error) return { kind: 'error', message: taken.error };
       i = taken.nextIdx;
       if (tok === '--baseline') opts.baselinePath = taken.value;
-      else opts.waiversPath = taken.value;
+      else if (tok === '--waivers') opts.waiversPath = taken.value;
+      else opts.reportsDir = taken.value;
     } else if (tok.startsWith('-')) return { kind: 'error', message: `Unknown option for baseline: ${tok}` };
     else if (!positionalSeen) {
       opts.targetDir = tok;
@@ -242,12 +251,17 @@ function parseBaselineArgs(rest) {
 }
 
 function parseViewArgs(rest) {
-  const opts = { bundleDir: '.kaira-audit', port: 4173, open: true };
+  const opts = { bundleDir: '.kaira-audit', reportsDir: null, port: 4173, open: true };
   let positionalSeen = false;
   for (let i = 0; i < rest.length; i++) {
     const tok = rest[i];
     if (tok === '--no-open') opts.open = false;
-    else if (tok === '--port') {
+    else if (tok === '--reports') {
+      const taken = takeOptionValue(rest, i, tok);
+      if (taken.error) return { kind: 'error', message: taken.error };
+      i = taken.nextIdx;
+      opts.reportsDir = taken.value;
+    } else if (tok === '--port') {
       const taken = takeOptionValue(rest, i, tok);
       if (taken.error) return { kind: 'error', message: taken.error };
       i = taken.nextIdx;
@@ -309,6 +323,9 @@ export function parseCliArgs(argv) {
   }
   if (first === '-v' || first === '--version') {
     return { kind: 'version' };
+  }
+  if (first === '--capabilities') {
+    return { kind: 'capabilities' };
   }
   if (first.startsWith('-')) {
     return { kind: 'error', message: `Unknown option: ${first}` };
@@ -423,6 +440,10 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     io.stdout.write(`kaira-audit ${CLI_VERSION}\n`);
     return 0;
   }
+  if (parsed.kind === 'capabilities') {
+    io.stdout.write(JSON.stringify(getCapabilitiesPayload(CLI_VERSION), null, 2) + '\n');
+    return 0;
+  }
   if (parsed.kind === 'error') {
     io.stderr.write(`kaira-audit: ${parsed.message}\nRun "kaira-audit --help" for usage.\n`);
     return 2;
@@ -461,6 +482,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         llmDryRun: parsed.llmDryRun,
         failOnConfirmedLlm: parsed.failOnConfirmedLlm,
         formats: parsed.formats,
+        excludeRules: parsed.excludeRules,
         reportOut: parsed.reportOut || undefined,
         toolVersion: CLI_VERSION,
       });
@@ -503,6 +525,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     if (parsed.command === 'view') {
       const { server } = await startViewerServer({
         bundleDir: resolve(parsed.bundleDir),
+        reportsDir: parsed.reportsDir ? resolve(parsed.reportsDir) : null,
         port: parsed.port,
         open: parsed.open,
         io,
@@ -543,6 +566,23 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
           updateBaseline: true,
           toolVersion: CLI_VERSION,
         });
+        const reportsDir = parsed.reportsDir ? resolve(parsed.reportsDir) : join(repoRoot, '.kaira', 'reports');
+        const extSarif = await loadExternalSarifReports(reportsDir);
+        if (extSarif.findings.length > 0 && result.baselineUpdated) {
+          const target = parsed.baselinePath ? resolve(repoRoot, parsed.baselinePath) : join(repoRoot, DEFAULT_BASELINE_FILE);
+          const currentBase = await loadBaseline(repoRoot, { baselinePath: parsed.baselinePath || undefined });
+          const existingEntries = currentBase?.kind === 'baseline' ? currentBase.entries : [];
+          const extDoc = buildBaselineDocument(extSarif.findings);
+          const seen = new Set(existingEntries.map((e) => e.fingerprint));
+          const mergedEntries = [...existingEntries];
+          for (const e of extDoc.entries) {
+            if (!seen.has(e.fingerprint)) {
+              seen.add(e.fingerprint);
+              mergedEntries.push(e);
+            }
+          }
+          await writeBaselineFile(target, { ...buildBaselineDocument([]), entries: mergedEntries });
+        }
         io.stdout.write(
           parsed.json
             ? JSON.stringify({ exitCode: result.exitCode, baselineUpdated: result.baselineUpdated, manifest: result.manifest }, null, 2) + '\n'
@@ -579,6 +619,11 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
           for (const r of run.results) {
             if (r.partialFingerprints?.['kaira/v1']) activeFps.add(r.partialFingerprints['kaira/v1']);
           }
+        }
+        const reportsDir = parsed.reportsDir ? resolve(parsed.reportsDir) : join(repoRoot, '.kaira', 'reports');
+        const extSarif = await loadExternalSarifReports(reportsDir);
+        for (const f of extSarif.findings) {
+          if (f.fingerprint) activeFps.add(f.fingerprint);
         }
         const prunedEntries = existing.entries.filter((e) => activeFps.has(e.fingerprint));
         const target = parsed.baselinePath ? resolve(repoRoot, parsed.baselinePath) : join(repoRoot, DEFAULT_BASELINE_FILE);

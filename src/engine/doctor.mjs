@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import path, { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { discoverFloorGuardSpoke } from './adapters/floor-guard.mjs';
 import { discoverSecondOpinionBin } from './adapters/second-opinion.mjs';
 import { CONFIG_JSON_LIMITS, readJsonFileSafe } from './json-safety.mjs';
 import { findBinaryOnPath } from './process-utils.mjs';
@@ -153,6 +154,8 @@ export async function runDoctor(options = {}) {
     };
   });
   const secondOpinion = checkSecondOpinion(options.secondOpinionCandidates);
+  const floorGuardSpoke = discoverFloorGuardSpoke({ pathEnv: options.pathEnv });
+  const docGuardPath = findBinaryOnPath('doc-guard', pathOptions);
 
   const ok = nodeCheck.ok && vendorCheck.ok;
   return {
@@ -164,6 +167,10 @@ export async function runDoctor(options = {}) {
       git: { found: Boolean(gitPath), path: gitPath, optional: true },
       adapters,
       secondOpinion: { ...secondOpinion, optional: true },
+      siblings: {
+        floorGuard: { found: floorGuardSpoke.found, path: floorGuardSpoke.path, optional: true },
+        docGuard: { found: Boolean(docGuardPath), path: docGuardPath, optional: true },
+      },
     },
   };
 }

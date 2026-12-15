@@ -9,6 +9,8 @@ import {
 } from './json-safety.mjs';
 
 export const DEFAULT_CONFIG_FILE = '.kaira-audit.json';
+export const KAIRA_CONFIG_FILE = '.kaira.json';
+export const KAIRA_IGNORE_FILE = '.kaira/ignore';
 
 const FORBIDDEN_KEYS = new Set(['plugins', 'hooks', 'scripts', 'exec', 'command', 'shell', '__proto__', 'constructor', 'prototype']);
 const VALID_PROFILES = new Set(['fast', 'deep', 'forensics', 'llm']);
@@ -41,40 +43,84 @@ function asStringArray(val, fieldName) {
   return val;
 }
 
+export function loadKairaIgnorePatterns(repoRoot) {
+  const ignorePath = join(repoRoot, KAIRA_IGNORE_FILE);
+  try {
+    const st = fs.lstatSync(ignorePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 64 * 1024) return [];
+    return fs
+      .readFileSync(ignorePath, 'utf8')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+  } catch (err) {
+    void err;
+    return [];
+  }
+}
+
 export async function loadRepoConfig(repoRoot, options = {}) {
   const explicit = Boolean(options.configPath);
-  const filePath = explicit
+  let filePath = explicit
     ? resolve(repoRoot, options.configPath)
     : join(repoRoot, DEFAULT_CONFIG_FILE);
+  let configSource = DEFAULT_CONFIG_FILE;
+  let parsed;
 
   if (!fs.existsSync(filePath)) {
     if (explicit) {
       throw new ConfigValidationError(`Explicit config file not found: ${filePath}`);
     }
-    return {
-      exists: false,
-      path: filePath,
-      profile: undefined,
-      archetypes: undefined,
-      exclude: [],
-      failOn: undefined,
-      require: [],
-      skip: [],
-      with: [],
-      adapters: {},
-      forensics: {},
-      llm: {},
-    };
-  }
+    const unifiedPath = join(repoRoot, KAIRA_CONFIG_FILE);
+    if (fs.existsSync(unifiedPath)) {
+      let unifiedParsed;
+      try {
+        unifiedParsed = await readJsonFileSafe(unifiedPath, {
+          ...CONFIG_JSON_LIMITS,
+          label: KAIRA_CONFIG_FILE,
+        });
+      } catch (err) {
+        throw new ConfigValidationError(`Corrupt ${KAIRA_CONFIG_FILE} (${unifiedPath}): ${err.message}`);
+      }
+      if (!unifiedParsed || typeof unifiedParsed !== 'object' || Array.isArray(unifiedParsed)) {
+        throw new ConfigValidationError(`Invalid ${KAIRA_CONFIG_FILE} (${unifiedPath}): expected JSON object`);
+      }
+      if (unifiedParsed.audit !== undefined) {
+        if (!unifiedParsed.audit || typeof unifiedParsed.audit !== 'object' || Array.isArray(unifiedParsed.audit)) {
+          throw new ConfigValidationError(`Invalid ${KAIRA_CONFIG_FILE} (${unifiedPath}): "audit" section must be a JSON object`);
+        }
+        filePath = unifiedPath;
+        configSource = KAIRA_CONFIG_FILE;
+        parsed = unifiedParsed.audit;
+      }
+    }
 
-  let parsed;
-  try {
-    parsed = await readJsonFileSafe(filePath, {
-      ...CONFIG_JSON_LIMITS,
-      label: '.kaira-audit.json',
-    });
-  } catch (err) {
-    throw new ConfigValidationError(`Corrupt .kaira-audit.json (${filePath}): ${err.message}`);
+    if (parsed === undefined) {
+      return {
+        exists: false,
+        source: null,
+        path: filePath,
+        profile: undefined,
+        archetypes: undefined,
+        exclude: [],
+        failOn: undefined,
+        require: [],
+        skip: [],
+        with: [],
+        adapters: {},
+        forensics: {},
+        llm: {},
+      };
+    }
+  } else {
+    try {
+      parsed = await readJsonFileSafe(filePath, {
+        ...CONFIG_JSON_LIMITS,
+        label: '.kaira-audit.json',
+      });
+    } catch (err) {
+      throw new ConfigValidationError(`Corrupt .kaira-audit.json (${filePath}): ${err.message}`);
+    }
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -260,6 +306,7 @@ export async function loadRepoConfig(repoRoot, options = {}) {
 
   return {
     exists: true,
+    source: configSource,
     path: filePath,
     profile: parsed.profile,
     archetypes: parsed.archetypes !== undefined ? asStringArray(parsed.archetypes, 'archetypes') : undefined,

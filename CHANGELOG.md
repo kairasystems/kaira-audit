@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+### Added
+- **Unified Kaira Engineering Kit interoperability:** Added `--capabilities` (`kaira-spoke/v1`), `--exclude-rules <csv>`, `.kaira.json#audit` config fallback + `.kaira/ignore`, and automatic `.kaira/reports/*.sarif` ingestion in `kaira-audit view` and `kaira-audit baseline` (`--reports <dir>`).
+- **External `floor-guard` CLI spoke delegation:** `src/engine/adapters/floor-guard.mjs` now delegates to `kaira-kit`'s `floor-guard` (`--format sarif`) when installed, preserving `kaira/v1` fingerprints and explicitly noting minimal built-in fallback when unavailable.
+- **Provenance-stamped SPDX 3.29 snapshot:** Replaced the 22-token hardcoded list in `hygiene-compliance.mjs` with `src/engine/data/spdx-3.29-snapshot.json` (102 licenses + SHA-256 provenance from `kaira-doc`).
+- **Antigravity plugin & `ADR-0001` brand:** Added `plugin.json`, thin `agentskills.io` wrappers (`skills/kaira-audit-scan`, `skills/kaira-audit-triage`), Dual-Polarity `K // 02 AUDIT` (`0px`) SVG assets, and `ADR-0001` theme tokens in `index.html`.
+
+### Changed
+- `src/engine/ci-init.mjs`: Pinned generated GitHub/Forgejo Actions (`actions/checkout`, `actions/setup-node`, `actions/upload-artifact`) to full 40-character commit SHAs.
+- `package.json`: Bumped `@kairasystems/kaira-audit` to `v1.1.0` and added `assets/`/`skills/`/`plugin.json` to `"files"` (keeping `"private": true` per `ADR-0008`).
+
 ## [1.0.4] - 2026-12-11
 
 ### Fixed
