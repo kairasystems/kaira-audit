@@ -43,20 +43,42 @@ function asStringArray(val, fieldName) {
   return val;
 }
 
+import { assertNoSymlinkEscape } from './fs/atomic.mjs';
+
 export function loadKairaIgnorePatterns(repoRoot) {
   const ignorePath = join(repoRoot, KAIRA_IGNORE_FILE);
   try {
-    const st = fs.lstatSync(ignorePath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size > 64 * 1024) return [];
-    return fs
-      .readFileSync(ignorePath, 'utf8')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#'));
+    assertNoSymlinkEscape(repoRoot, ignorePath);
   } catch (err) {
-    void err;
-    return [];
+    throw new ConfigValidationError(`Unsafe ${KAIRA_IGNORE_FILE}: ${err.message}`);
   }
+  let st;
+  try {
+    st = fs.lstatSync(ignorePath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
+    throw new ConfigValidationError(`Unable to read ${KAIRA_IGNORE_FILE}: ${err.message}`);
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new ConfigValidationError(`Invalid ${KAIRA_IGNORE_FILE}: must be a regular non-symlink file`);
+  }
+  if (st.size > 64 * 1024) {
+    throw new ConfigValidationError(`Invalid ${KAIRA_IGNORE_FILE}: exceeds 64 KiB limit`);
+  }
+  const patterns = fs
+    .readFileSync(ignorePath, 'utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  if (patterns.length > 256) {
+    throw new ConfigValidationError(`Invalid ${KAIRA_IGNORE_FILE}: exceeds 256 pattern limit`);
+  }
+  for (const pat of patterns) {
+    if (pat.length > 512) {
+      throw new ConfigValidationError(`Invalid ${KAIRA_IGNORE_FILE}: pattern exceeds 512 characters`);
+    }
+  }
+  return patterns;
 }
 
 export async function loadRepoConfig(repoRoot, options = {}) {
@@ -73,6 +95,11 @@ export async function loadRepoConfig(repoRoot, options = {}) {
     }
     const unifiedPath = join(repoRoot, KAIRA_CONFIG_FILE);
     if (fs.existsSync(unifiedPath)) {
+      try {
+        assertNoSymlinkEscape(repoRoot, unifiedPath);
+      } catch (err) {
+        throw new ConfigValidationError(`Unsafe ${KAIRA_CONFIG_FILE}: ${err.message}`);
+      }
       let unifiedParsed;
       try {
         unifiedParsed = await readJsonFileSafe(unifiedPath, {

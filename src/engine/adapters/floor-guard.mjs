@@ -3,12 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { pathIsInsideRoot } from '../fs/atomic.mjs';
 import { compileExcludePatterns, matchesExcludePattern } from '../fs/exclude.mjs';
 import { isTestFile } from '../graph/parsers.mjs';
 import { ARTIFACT_JSON_LIMITS, parseJsonSafe } from '../json-safety.mjs';
 import { buildScrubbedEnv, findBinaryOnPath, isSafeGitRef, runHardenedGit } from '../process-utils.mjs';
 
 const execFileAsync = promisify(execFile);
+const AUDIT_PACKAGE_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..');
 
 const SUPPRESSIONS_RE =
   /@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable|biome-ignore|oxlint-disable|#\s*noqa|#\s*type:\s*ignore|istanbul ignore|c8 ignore|nosemgrep|gitleaks:allow|Stryker disable/;
@@ -20,50 +23,74 @@ const SKIPS_RE =
 const IS_DOC_RE = /\.(?:md|mdx|txt)$/i;
 const IS_SELF_GUARD_RE = /(?:^|\/)(?:floor-guard|test-guards)\.mjs$/;
 
-function isRegularFile(filePath) {
-  if (!filePath || typeof filePath !== 'string') return false;
+function resolveSpokeExecutable(filePath, repoRoot, { allowSymlink = false, isExplicit = false } = {}) {
+  if (!filePath || typeof filePath !== 'string') return null;
+  let realPath;
   try {
-    const st = fs.lstatSync(filePath);
-    return !st.isSymbolicLink() && st.isFile();
+    const lst = fs.lstatSync(filePath);
+    if (!allowSymlink && lst.isSymbolicLink()) return null;
+    realPath = fs.realpathSync(filePath);
+    if (!fs.statSync(realPath).isFile()) return null;
   } catch (err) {
-    void err;
-    return false;
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    return null;
   }
+  if (repoRoot && !isExplicit) {
+    try {
+      const realRepo = fs.realpathSync(resolve(repoRoot));
+      if (pathIsInsideRoot(realRepo, realPath)) return null;
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') return null;
+    }
+  }
+  if (/\.(?:mjs|cjs|js)$/i.test(realPath)) {
+    return { found: true, path: realPath, exec: process.execPath, prefixArgs: [realPath], isNodeScript: true };
+  }
+  if (/\.(?:cmd|bat)$/i.test(realPath)) {
+    try {
+      const raw = fs.readFileSync(realPath, 'utf8');
+      const match = raw.match(/%~?dp0%\\([^"\r\n]+?\.(?:mjs|cjs|js))/i);
+      if (!match) return null;
+      const shimDir = resolve(realPath, '..');
+      const target = resolve(shimDir, match[1]);
+      const realTarget = fs.realpathSync(target);
+      if (!fs.statSync(realTarget).isFile()) return null;
+      return { found: true, path: realTarget, exec: process.execPath, prefixArgs: [realTarget], isNodeScript: true };
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return null;
+      return null;
+    }
+  }
+  return { found: true, path: realPath, exec: realPath, prefixArgs: [], isNodeScript: false };
 }
 
 export function discoverFloorGuardSpoke({ env = process.env, pathEnv, repoRoot, explicitBin } = {}) {
   const candidates = [];
-  if (explicitBin) candidates.push(resolve(explicitBin));
+  if (explicitBin) candidates.push({ path: resolve(explicitBin), allowSymlink: true, isExplicit: true });
   if (env && env.KAIRA_KIT_ROOT) {
-    candidates.push(join(env.KAIRA_KIT_ROOT, 'scripts', 'floor-guard.mjs'));
+    candidates.push({ path: join(env.KAIRA_KIT_ROOT, 'scripts', 'floor-guard.mjs'), allowSymlink: false, isExplicit: false });
   }
   const onPath = findBinaryOnPath('floor-guard', { pathEnv, excludeDir: repoRoot });
-  if (onPath) candidates.push(onPath);
+  if (onPath) candidates.push({ path: onPath, allowSymlink: true, isExplicit: false });
   const home = os.homedir();
   if (home) {
-    candidates.push(join(home, '.gemini', 'config', 'plugins', 'kaira-kit', 'scripts', 'floor-guard.mjs'));
-    candidates.push(join(home, '.agents', 'plugins', 'kaira-kit', 'scripts', 'floor-guard.mjs'));
+    candidates.push({ path: join(home, '.gemini', 'config', 'plugins', 'kaira-kit', 'scripts', 'floor-guard.mjs'), allowSymlink: false, isExplicit: false });
+    candidates.push({ path: join(home, '.agents', 'plugins', 'kaira-kit', 'scripts', 'floor-guard.mjs'), allowSymlink: false, isExplicit: false });
   }
-  if (repoRoot) {
-    candidates.push(resolve(repoRoot, '..', 'kaira-kit', 'scripts', 'floor-guard.mjs'));
-  }
+  candidates.push({ path: resolve(AUDIT_PACKAGE_ROOT, '..', 'kaira-kit', 'scripts', 'floor-guard.mjs'), allowSymlink: false, isExplicit: false });
 
   for (const candidate of candidates) {
-    if (isRegularFile(candidate)) {
-      return {
-        found: true,
-        path: candidate,
-        isNodeScript: /\.(?:mjs|cjs|js)$/i.test(candidate),
-      };
-    }
+    const resolved = resolveSpokeExecutable(candidate.path, repoRoot, candidate);
+    if (resolved) return resolved;
   }
-  return { found: false, path: null, isNodeScript: false };
+  return { found: false, path: null, exec: null, prefixArgs: [], isNodeScript: false };
 }
 
 async function runExternalFloorGuard(spoke, top, baseRef) {
-  const bin = spoke.isNodeScript ? process.execPath : spoke.path;
+  const bin = spoke.exec || (spoke.isNodeScript ? process.execPath : spoke.path);
+  const prefixArgs = Array.isArray(spoke.prefixArgs) ? spoke.prefixArgs : spoke.isNodeScript ? [spoke.path] : [];
   const args = [
-    ...(spoke.isNodeScript ? [spoke.path] : []),
+    ...prefixArgs,
     '--cwd',
     top,
     '--base',
@@ -72,6 +99,7 @@ async function runExternalFloorGuard(spoke, top, baseRef) {
     'sarif',
   ];
   let stdout = '';
+  let stderr = '';
   let exitCode = 0;
   try {
     const res = await execFileAsync(bin, args, {
@@ -86,20 +114,25 @@ async function runExternalFloorGuard(spoke, top, baseRef) {
   } catch (err) {
     exitCode = typeof err.code === 'number' ? err.code : 2;
     stdout = err.stdout || '';
+    stderr = err.stderr || err.message || '';
   }
 
   if (exitCode !== 0 && exitCode !== 1) {
-    return { ok: false, reason: 'no-sarif' };
+    const isLegacyFlag = /unknown argument|unsupported format/i.test(stderr);
+    return {
+      ok: false,
+      reason: isLegacyFlag ? 'no-sarif' : 'exec-error',
+      detail: stderr.trim().slice(0, 200),
+    };
   }
   let sarif;
   try {
     sarif = parseJsonSafe(stdout, { ...ARTIFACT_JSON_LIMITS, label: 'floor-guard SARIF' });
   } catch (err) {
-    void err;
-    return { ok: false, reason: 'no-sarif' };
+    return { ok: false, reason: 'parse-error', detail: err.message };
   }
   if (!sarif || sarif.version !== '2.1.0' || !Array.isArray(sarif.runs)) {
-    return { ok: false, reason: 'no-sarif' };
+    return { ok: false, reason: 'no-sarif', detail: 'non-SARIF output' };
   }
 
   const findings = [];
@@ -144,7 +177,8 @@ function loadConstraintsIgnore(repoRoot) {
         .filter((l) => l && !l.startsWith('#'));
       patterns.push(...lines);
     } catch (err) {
-      void err;
+      if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) continue;
+      throw err;
     }
   }
   return compileExcludePatterns(patterns);

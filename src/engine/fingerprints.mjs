@@ -50,7 +50,7 @@ export function assignFingerprints(findings) {
   const counters = new Map();
   return (findings || []).map((finding) => {
     const extFp =
-      typeof finding.externalFingerprint === 'string' && finding.externalFingerprint.trim()
+      typeof finding.externalFingerprint === 'string' && /^[a-f0-9]{32,64}$/.test(finding.externalFingerprint.trim())
         ? finding.externalFingerprint.trim()
         : null;
     if (extFp) {

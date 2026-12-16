@@ -418,6 +418,7 @@ export async function runAudit(options = {}) {
     });
   }
 
+  let floorGuardFallback = false;
   if (selectedSet.has('floor-guard')) {
     const fgRes = await floorGuardAdapter.run({
       repoRoot,
@@ -425,6 +426,7 @@ export async function runAudit(options = {}) {
       floorGuardBin: options.floorGuardBin,
       forceFallback: options.forceFloorGuardFallback,
     });
+    if (fgRes.delegated === false) floorGuardFallback = true;
     const fgRequiredFail = Boolean(fgRes.failed && required.has('floor-guard'));
     if (fgRequiredFail) executionError = true;
     rawRuns.push({
@@ -710,10 +712,15 @@ export async function runAudit(options = {}) {
     });
   }
 
+  for (const pat of excludeRules) {
+    if (pat === '*') {
+      throw new ConfigValidationError('Invalid --exclude-rules "*": bare wildcard is not allowed; specify a rule ID or non-empty prefix*.');
+    }
+  }
   const matchesExcludedRule = (ruleId) => {
     for (const pat of excludeRules) {
       if (pat === ruleId) return true;
-      if (pat.endsWith('*') && String(ruleId || '').startsWith(pat.slice(0, -1))) return true;
+      if (pat.endsWith('*') && pat.length > 1 && String(ruleId || '').startsWith(pat.slice(0, -1))) return true;
     }
     return false;
   };
@@ -767,6 +774,7 @@ export async function runAudit(options = {}) {
     findings: allFindings,
     executedAdapters,
     failedAdapters,
+    floorGuardFallback,
     priorLedger,
     llmResult: llmRunResult,
   });

@@ -143,7 +143,8 @@ function isValidSpdxExpression(licenseField) {
   return parts.every((token) => {
     const withParts = token.split(/\s+WITH\s+/i);
     if (withParts.length === 2) {
-      return VALID_SPDX_TOKENS.has(withParts[0].trim()) && VALID_SPDX_EXCEPTIONS.has(withParts[1].trim());
+      const licId = withParts[0].trim().replace(/\+$/, '');
+      return VALID_SPDX_TOKENS.has(licId) && VALID_SPDX_EXCEPTIONS.has(withParts[1].trim());
     }
     return VALID_SPDX_TOKENS.has(token);
   });

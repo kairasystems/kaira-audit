@@ -38,7 +38,7 @@ const EVIDENCE_SET = new Set(EVIDENCE_KINDS);
 const PRIOR_STATUS_SET = new Set(PRIOR_STATUSES);
 const COMPLETENESS_SET = new Set(COMPLETENESS_VALUES);
 const ATTACK_PACK_SET = new Set(ATTACK_PACK_IDS);
-const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+const SHA256_HEX_RE = /^[a-f0-9]{32,64}$/;
 const COVERAGE_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
 export class LedgerValidationError extends Error {

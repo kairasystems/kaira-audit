@@ -18,7 +18,7 @@ import { LEDGER_SCHEMA_VERSION, assertValidCoverageLedger } from './ledger-valid
 import { scrubString } from './redaction.mjs';
 
 const MAX_STARTING_PATHS = 25;
-const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+const SHA256_HEX_RE = /^[a-f0-9]{32,64}$/;
 
 const SUPPLY_FILE_RE = /(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.(?:toml|lock)|pyproject\.toml|requirements\.txt|go\.(?:mod|sum)|\.gitmodules)$/i;
 const DATA_FILE_RE = /(?:^|\/)(?:db|data|models?|stores?|schemas?|migrations?|storage|secrets?|auth|config|ratchet|redaction)/i;
@@ -326,6 +326,10 @@ export async function buildCoverageLedger(context = {}) {
 
     const hasExecutedStatic = pack.staticAdapters.some((id) => executedSet.has(id));
     const hasFailedStatic = pack.staticAdapters.some((id) => failedSet.has(id));
+    const onlyFallbackFloorGuard =
+      Boolean(context.floorGuardFallback) &&
+      pack.staticAdapters.includes('floor-guard') &&
+      pack.staticAdapters.filter((id) => executedSet.has(id)).every((id) => id === 'floor-guard');
 
     let status = 'planned';
     let evidenceKind = 'none';
@@ -345,6 +349,10 @@ export async function buildCoverageLedger(context = {}) {
       status = 'blocked';
       evidenceKind = 'none';
       note = `Required static adapter(s) for ${pack.id} failed or were unavailable.`;
+    } else if (onlyFallbackFloorGuard) {
+      status = 'planned';
+      evidenceKind = 'static-rules';
+      note = `Degraded minimal floor-guard fallback ran for ${pack.id}; install kaira-kit floor-guard for full coverage.`;
     } else if (hasExecutedStatic) {
       status = 'covered';
       evidenceKind = 'static-rules';

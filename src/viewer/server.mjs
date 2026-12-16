@@ -229,7 +229,11 @@ export async function loadBundleFromDir(bundleDir, options = {}) {
       : null;
   const targetReportsDir = explicitReportsDir || autoReportsDir;
   if (targetReportsDir) {
-    return mergeExternalSarifIntoBundle(bundle, targetReportsDir);
+    try {
+      return await mergeExternalSarifIntoBundle(bundle, targetReportsDir, { strict: Boolean(explicitReportsDir) });
+    } catch (err) {
+      throw new ViewerBundleError(`Could not load external SARIF reports from ${targetReportsDir}: ${err.message}`);
+    }
   }
   return bundle;
 }
