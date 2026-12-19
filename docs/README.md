@@ -18,6 +18,7 @@ Architecture decisions, domain vocabulary, enforced quality constraints, and imp
 | [`GLOSSARY.md`](../GLOSSARY.md) | Shared domain language and core invariants |
 | [`CONSTRAINTS.md`](../CONSTRAINTS.md) | Enforced engineering quality bar, static security gates, and measured ratchets |
 | [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | Upstream MIT attribution and vendored offline asset notices |
+| [`explanation/zero-secret-sarif-and-blast-radius.md`](./explanation/zero-secret-sarif-and-blast-radius.md) | Canonical essay: producer–viewer split, fail-closed redaction, blast-radius priority, and static demo hydration |
 
 ## Architecture Decision Records (ADRs)
 

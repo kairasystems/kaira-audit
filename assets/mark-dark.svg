@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 96" width="360" height="96">
+  <rect x="0" y="0" width="360" height="96" rx="0" fill="#0F172A"/>
+  <text x="20" y="30" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="500" letter-spacing="1.8" fill="#60A5FA">K // 02 AUDIT</text>
+  <text x="20" y="58" font-family="Inter, Helvetica Neue, system-ui, sans-serif" font-size="25" font-weight="200" letter-spacing="1.6" fill="#F7F9FB">kaira-audit</text>
+  <path d="M 20.0 76.0 L 280.0 76.0 C 293.3 76.0, 300.0 64.0, 308.7 64.0 C 316.7 64.0, 322.7 76.0, 333.3 76.0 L 340.0 76.0" fill="none" stroke="#60A5FA" stroke-width="1.5"/>
+</svg>

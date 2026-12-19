@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 240" width="1280" height="240">
+  <rect x="0" y="0" width="1280" height="240" rx="0" fill="#F7F9FB"/>
+  <text x="640" y="54" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="500" letter-spacing="3" fill="#003580">K // 02 AUDIT</text>
+  <text x="640" y="120" text-anchor="middle" font-family="Inter, Helvetica Neue, system-ui, sans-serif" font-size="60" font-weight="200" letter-spacing="9" fill="#0F172A">KAIRA-AUDIT</text>
+  <path d="M 80.0 162.0 L 990.0 162.0 C 1036.7 162.0, 1060.0 138.0, 1090.3 138.0 C 1118.3 138.0, 1139.3 162.0, 1176.7 162.0 L 1200.0 162.0" fill="none" stroke="#003580" stroke-width="1.75"/>
+  <text x="640" y="206" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="500" letter-spacing="1.6" fill="#475569">SARIF v2.1.0 · BLAST-RADIUS WORKBENCH · MIT · 0 DEPS</text>
+</svg>
