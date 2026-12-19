@@ -9,6 +9,11 @@
   "rules": {
     "license": {
       "expected": "MIT"
+    },
+    "brand": {
+      "forbiddenHex": ["#00ff9d", "#22d3ee", "#a78bfa", "#10b981", "#38bdf8"],
+      "forbidRoundedRx": true,
+      "includeExtensions": [".svg", ".md"]
     }
   },
   "bannedTerms": []

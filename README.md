@@ -1,16 +1,20 @@
 <div align="center">
 
-<img src="./assets/kaira-audit-social.svg" alt="Kaira Audit — Graph-Backed SARIF Security and Architecture Workbench" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/github-header-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/github-header-light.svg" />
+  <img alt="Kaira Audit — Graph-Backed SARIF Security &amp; Architecture Workbench" src="./assets/github-header-light.svg" width="100%" />
+</picture>
 
 # Kaira Audit
 
 **Deterministic, secret-safe, graph-backed SARIF audit workbench CLI and read-only localhost viewer.**
 
-[![Release v1.0.4](https://img.shields.io/badge/Release-v1.0.4-0ea5e9)](https://github.com/kairasystems/kaira-audit/releases/tag/v1.0.4)
-[![Node >=18](https://img.shields.io/badge/Node-%3E%3D18%20ESM-339933?logo=node.js&logoColor=white)](./package.json)
-[![Zero Runtime Deps](https://img.shields.io/badge/Dependencies-0%20runtime-00ff9d)](./package.json)
-[![SARIF v2.1.0](https://img.shields.io/badge/Output-SARIF%20v2.1.0-22d3ee)](./docs/adr/0001-producer-viewer-architecture.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-a78bfa)](./LICENSE)
+[![Release v1.0.5](https://img.shields.io/badge/Release-v1.0.5-003580)](https://github.com/kairasystems/kaira-audit/releases/tag/v1.0.5)
+[![Node >=18](https://img.shields.io/badge/Node-%3E%3D18%20ESM-0F172A?logo=node.js&logoColor=white)](./package.json)
+[![Zero Runtime Deps](https://img.shields.io/badge/Dependencies-0%20runtime-003580)](./package.json)
+[![SARIF v2.1.0](https://img.shields.io/badge/Output-SARIF%20v2.1.0-334155)](./docs/adr/0001-producer-viewer-architecture.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F172A)](./LICENSE)
 
 <img src="./assets/kaira-audit-ui.png" alt="Kaira Audit Read-Only Localhost Workbench" width="100%" />
 
@@ -267,4 +271,10 @@ npm run lint:security
 
 ## License & Notices
 
+Contribution rules, AI disclosure, and support triage follow [`kairasystems/.github`](https://github.com/kairasystems/.github/blob/main/CONTRIBUTING.md) ([`AI_POLICY.md`](https://github.com/kairasystems/.github/blob/main/AI_POLICY.md), [`SUPPORT.md`](https://github.com/kairasystems/.github/blob/main/SUPPORT.md), [`CODE_OF_CONDUCT.md`](https://github.com/kairasystems/.github/blob/main/CODE_OF_CONDUCT.md)). Report security issues privately per [SECURITY.md](./SECURITY.md).
+
 Licensed under the [MIT License](./LICENSE). See [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and [`vendor/THIRD_PARTY_NOTICES.md`](./vendor/THIRD_PARTY_NOTICES.md) for upstream and vendored third-party attributions.
+
+---
+
+*Built by Kaira Systems — 100% MIT open source. Selective architecture reviews & deterministic engineering collaborations: [kairasystems.fi](https://kairasystems.fi/#contact) ([org contact](https://github.com/kairasystems/.github/blob/main/SUPPORT.md)).*

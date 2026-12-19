@@ -125,6 +125,22 @@ async function assertBundleFileInRoot(realRoot, filePath, bundleRoot) {
   return realFile;
 }
 
+function verifyDeclaredArtifactDigest(declared, expectedFile, actualSha256, key, root) {
+  if (declared === undefined || declared === null) return;
+  const isStringEntry = typeof declared === 'string';
+  if (!isStringEntry && typeof declared !== 'object') {
+    throw new ViewerBundleError(`Invalid declared ${key} artifact entry in ${root}`);
+  }
+  const declaredPath = isStringEntry ? declared : declared.path;
+  if (typeof declaredPath !== 'string' || declaredPath !== expectedFile || isWindowsReservedDeviceName(declaredPath)) {
+    throw new ViewerBundleError(`Invalid declared ${key} artifact path in ${root}`);
+  }
+  if (isStringEntry) return;
+  if (typeof declared.sha256 === 'string' && declared.sha256 !== actualSha256) {
+    throw new ViewerBundleError(`${expectedFile} SHA-256 mismatch in ${root}`);
+  }
+}
+
 export async function loadBundleFromDir(bundleDir) {
   const root = resolve(bundleDir);
   let realRoot;
@@ -140,17 +156,34 @@ export async function loadBundleFromDir(bundleDir) {
   let manifest;
   let sarif;
   let graph;
+  let sarifSha256 = null;
+  let graphSha256 = null;
   try {
     const safeManifestPath = await assertBundleFileInRoot(realRoot, manifestPath, root);
     const safeSarifPath = await assertBundleFileInRoot(realRoot, sarifPath, root);
     const safeGraphPath = await assertBundleFileInRoot(realRoot, graphPath, root);
     manifest = await readJsonFileSafe(safeManifestPath, { ...CONFIG_JSON_LIMITS, label: 'manifest.json' });
-    sarif = await readJsonFileSafe(safeSarifPath, { ...ARTIFACT_JSON_LIMITS, label: 'findings.sarif.json' });
-    graph = await readJsonFileSafe(safeGraphPath, { ...ARTIFACT_JSON_LIMITS, label: 'graph.json' });
+    sarif = await readJsonFileSafe(safeSarifPath, {
+      ...ARTIFACT_JSON_LIMITS,
+      label: 'findings.sarif.json',
+      onRawBuffer: (buf) => {
+        sarifSha256 = createHash('sha256').update(buf).digest('hex');
+      },
+    });
+    graph = await readJsonFileSafe(safeGraphPath, {
+      ...ARTIFACT_JSON_LIMITS,
+      label: 'graph.json',
+      onRawBuffer: (buf) => {
+        graphSha256 = createHash('sha256').update(buf).digest('hex');
+      },
+    });
   } catch (err) {
     if (err instanceof ViewerBundleError) throw err;
     throw new ViewerBundleError(`Could not load Audit Bundle from ${root}: ${err.message}`);
   }
+
+  verifyDeclaredArtifactDigest(manifest?.artifacts?.sarif, 'findings.sarif.json', sarifSha256, 'sarif', root);
+  verifyDeclaredArtifactDigest(manifest?.artifacts?.graph, 'graph.json', graphSha256, 'graph', root);
 
   const sanitizedGraph = {
     ...graph,
